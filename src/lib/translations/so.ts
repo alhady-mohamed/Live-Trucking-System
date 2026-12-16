@@ -1326,4 +1326,9 @@ export const SO_PHRASES: Record<string, string> = {
   'Action Type': 'Nooca Falka',
   'Event Metadata': 'Faahfaahinta Dhacdada',
   'Inspect audit log': 'Baar diiwaanka amniga',
+  'Search navigation...': 'Raadi boggaga...',
+  'No pages match "{0}".': 'Ma jiraan bogag u dhigma "{0}".',
+  'Offline Mode — Showing last saved shipment telemetry.': 'Xaalad Offline — Waxaa la tusayaa xogtii rarka ee ugu dambeysay ee kaydsan.',
+  'Unable to locate tracking record while offline.': 'Xogta raadraaca lama heli karo iyadoo offline la yahay.',
+  'You are currently offline. Connect to the internet to sign in.': 'Hadda waxaad ku jirtaa offline. Ku xir internet-ka si aad u soo gasho.',
 };

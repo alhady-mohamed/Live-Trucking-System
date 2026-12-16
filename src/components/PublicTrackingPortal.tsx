@@ -6,10 +6,14 @@ import {
   Clock,
   MapPin,
   Search,
+  WifiOff,
 } from 'lucide-react';
 import type { ShipmentStatus, VehicleType } from '../types/logistics.ts';
+import { cacheOfflineSnapshot, getOfflineSnapshot } from '../lib/offlineQueue.ts';
+import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { LiveTelemetryMap } from './LiveTelemetryMap.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface PublicTrackingData {
@@ -57,8 +61,10 @@ export const PublicTrackingPortal: React.FC<PublicTrackingPortalProps> = ({
   onExit,
 }) => {
   const { tr, tStatus, tVal } = useTranslation();
+  const isOnline = useOnlineStatus();
   const [query, setQuery] = useState(initialCode || 'SOM-2026-4810');
   const [data, setData] = useState<PublicTrackingData | null>(null);
+  const [showingCached, setShowingCached] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,6 +73,7 @@ export const PublicTrackingPortal: React.FC<PublicTrackingPortalProps> = ({
     if (!clean) return;
     setLoading(true);
     setError(null);
+    setShowingCached(false);
     try {
       const res = await fetch(`/api/tracking/${encodeURIComponent(clean)}`);
       if (!res.ok) {
@@ -75,9 +82,22 @@ export const PublicTrackingPortal: React.FC<PublicTrackingPortalProps> = ({
       }
       const payload = (await res.json()) as PublicTrackingData;
       setData(payload);
+      void cacheOfflineSnapshot(`tracking:${clean}`, payload);
     } catch (err) {
-      setData(null);
-      setError(err instanceof Error ? err.message : tr('Unable to locate tracking record.'));
+      const cached = await getOfflineSnapshot<PublicTrackingData>(`tracking:${clean}`);
+      if (cached) {
+        setData(cached);
+        setShowingCached(true);
+      } else {
+        setData(null);
+        setError(
+          !navigator.onLine
+            ? tr('Unable to locate tracking record while offline.')
+            : err instanceof Error
+            ? err.message
+            : tr('Unable to locate tracking record.')
+        );
+      }
     } finally {
       setLoading(false);
     }
@@ -103,14 +123,17 @@ export const PublicTrackingPortal: React.FC<PublicTrackingPortalProps> = ({
             <BrandLogo variant="vertical" size="sm" subtitle={tr('Horn of Africa Freight')} />
           </div>
 
-          <button
-            type="button"
-            onClick={onExit}
-            className="sm:order-3 h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#0F4C81] dark:hover:text-sky-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-          >
-            <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
-            <span>{tr('Back to Portal')}</span>
-          </button>
+          <div className="sm:order-3 flex items-center gap-2 shrink-0">
+            <PWAInstallButton />
+            <button
+              type="button"
+              onClick={onExit}
+              className="h-9 inline-flex items-center gap-1.5 rounded-full border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#0F4C81] dark:hover:text-sky-300 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <ArrowLeft className="h-3.5 w-3.5 rtl:rotate-180" />
+              <span>{tr('Back to Portal')}</span>
+            </button>
+          </div>
 
           <form
             onSubmit={handleSubmit}
@@ -139,6 +162,13 @@ export const PublicTrackingPortal: React.FC<PublicTrackingPortalProps> = ({
       </header>
 
       <main className="mx-auto max-w-6xl p-6 space-y-6">
+        {(showingCached || (!isOnline && data)) && (
+          <div className="rounded-xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 flex items-center gap-2.5 text-xs font-medium text-amber-900 dark:text-amber-200">
+            <WifiOff className="h-4 w-4 shrink-0" />
+            <span>{tr('Offline Mode — Showing last saved shipment telemetry.')}</span>
+          </div>
+        )}
+
         {error && (
           <div className="rounded-xl border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 p-5 text-sm text-red-700 dark:text-red-300">
             {error}

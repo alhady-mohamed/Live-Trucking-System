@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion, useReducedMotion } from 'motion/react';
 import {
   BarChart3,
@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
   MapPin,
   Package,
+  Search,
   Settings,
   ShieldCheck,
   Truck,
@@ -18,7 +19,7 @@ import type {
   RbacPageId,
   RolePreset,
 } from '../types/logistics.ts';
-import { tr, translate, translateDomainValue } from '../lib/i18n.ts';
+import { tr, translate } from '../lib/i18n.ts';
 import { canAccessPage } from '../lib/rbac.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 
@@ -68,19 +69,12 @@ export const ALL_NAV_ITEMS: NavItemConfig[] = SIDEBAR_NAV_GROUPS.flatMap((group)
 
 const COLLAPSED_BOTTOM_IDS = new Set<RbacPageId>(['notifications', 'settings']);
 
-function getUserInitials(fullName: string): string {
-  const parts = fullName.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'SX';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
-
 interface AppSidebarProps {
   brandName: string;
   locale: LocaleCode;
   activePage: RbacPageId;
   effectiveRole: RolePreset;
-  user: PublicSystemUser;
+  user?: PublicSystemUser;
   unreadAlerts: number;
   mobileMenuOpen: boolean;
   onSelectPage: (page: RbacPageId) => void;
@@ -92,7 +86,6 @@ export function AppSidebar({
   locale,
   activePage,
   effectiveRole,
-  user,
   unreadAlerts,
   mobileMenuOpen,
   onSelectPage,
@@ -107,6 +100,9 @@ export function AppSidebar({
     }
   });
 
+  const [navSearch, setNavSearch] = useState('');
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     try {
       localStorage.setItem('sahan_sidebar_collapsed', collapsed ? 'true' : 'false');
@@ -116,12 +112,34 @@ export function AppSidebar({
   }, [collapsed]);
 
   const shortBrand = brandName.split(' ').slice(0, 2).join(' ') || 'Sahan Xamuul';
-  const initials = getUserInitials(user.fullName);
+  const normalizedNavQuery = navSearch.trim().toLowerCase();
 
   const visibleGroups = SIDEBAR_NAV_GROUPS.map((group) => ({
     ...group,
     items: group.items.filter((item) => canAccessPage(effectiveRole.permissions, item.id)),
   })).filter((group) => group.items.length > 0);
+
+  const filteredGroups = visibleGroups
+    .map((group) => {
+      if (!normalizedNavQuery) return group;
+      const groupTitle = translate(locale, group.i18nKey).toLowerCase();
+      if (groupTitle.includes(normalizedNavQuery)) return group;
+      return {
+        ...group,
+        items: group.items.filter((item) => {
+          const localizedLabel = translate(locale, item.i18nKey).toLowerCase();
+          const englishFallback = translate('en', item.i18nKey).toLowerCase();
+          return (
+            localizedLabel.includes(normalizedNavQuery) ||
+            englishFallback.includes(normalizedNavQuery) ||
+            item.id.toLowerCase().includes(normalizedNavQuery)
+          );
+        }),
+      };
+    })
+    .filter((group) => group.items.length > 0);
+
+  const filteredFlatItems = filteredGroups.flatMap((group) => group.items);
 
   const visibleFlatItems = visibleGroups.flatMap((group) => group.items);
   const collapsedPrimaryItems = visibleFlatItems.filter(
@@ -130,12 +148,18 @@ export function AppSidebar({
   const collapsedUtilityItems = visibleFlatItems.filter((item) =>
     COLLAPSED_BOTTOM_IDS.has(item.id)
   );
-  const canOpenSettings = canAccessPage(effectiveRole.permissions, 'settings');
+
+  const handleOpenCollapsedSearch = () => {
+    setCollapsed(false);
+    window.setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 60);
+  };
 
   const renderCollapsedRailContent = () => (
     <div className="flex flex-col items-center h-full w-full select-none py-4 px-2">
       {/* Minimal Top Brand Emblem — Click to Expand Sidebar */}
-      <div className="shrink-0 pt-1 pb-5 flex items-center justify-center">
+      <div className="shrink-0 pt-1 pb-4 flex items-center justify-center">
         <button
           type="button"
           onClick={() => setCollapsed((prev) => !prev)}
@@ -153,10 +177,21 @@ export function AppSidebar({
         </button>
       </div>
 
+      {/* Quick Search Trigger */}
+      <button
+        type="button"
+        onClick={handleOpenCollapsedSearch}
+        title={tr(locale, 'Search navigation...')}
+        aria-label={tr(locale, 'Search navigation...')}
+        className="mb-2 h-10 w-10 shrink-0 rounded-xl border border-slate-200/80 dark:border-slate-800/90 bg-slate-50/80 dark:bg-slate-900/80 text-slate-500 dark:text-slate-400 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/35 flex items-center justify-center transition-colors cursor-pointer"
+      >
+        <Search className="h-4 w-4" />
+      </button>
+
       {/* Primary Vertical Icon Stack */}
       <nav
         aria-label={tr(locale, 'Primary navigation')}
-        className="flex-1 w-full overflow-y-auto overscroll-contain flex flex-col items-center gap-2 pt-6 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+        className="ml-0 mt-[35px] flex-1 w-full overflow-y-auto overscroll-contain flex flex-col items-center gap-2 pt-3 pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
       >
         {collapsedPrimaryItems.map((item) => {
           const Icon = item.icon;
@@ -247,32 +282,6 @@ export function AppSidebar({
             </button>
           );
         })}
-
-        <button
-          type="button"
-          onClick={() => {
-            if (canOpenSettings) onSelectPage('settings');
-          }}
-          disabled={!canOpenSettings}
-          title={`${user.fullName} · ${translateDomainValue(locale, effectiveRole.name)}`}
-          aria-label={`${user.fullName} · ${translateDomainValue(locale, effectiveRole.name)}`}
-          className={`mt-1 h-9 w-9 shrink-0 rounded-full overflow-hidden flex items-center justify-center bg-[var(--brand-primary)] text-white font-display text-[11px] font-bold ring-2 transition-all duration-150 ${
-            canOpenSettings
-              ? 'ring-slate-200/90 dark:ring-slate-700/90 hover:ring-[var(--brand-primary)] dark:hover:ring-[var(--brand-dark-accent)] hover:scale-[1.04] cursor-pointer'
-              : 'ring-slate-200/70 dark:ring-slate-800 cursor-default'
-          }`}
-        >
-          {user.avatarUrl ? (
-            <img
-              src={user.avatarUrl}
-              alt={user.fullName}
-              referrerPolicy="no-referrer"
-              className="h-full w-full object-cover"
-            />
-          ) : (
-            initials
-          )}
-        </button>
       </div>
     </div>
   );
@@ -327,57 +336,106 @@ export function AppSidebar({
       {/* Grouped Navigation — Independently scrollable when viewport is short */}
       <nav
         aria-label={tr(locale, 'Primary navigation')}
-        className="flex-1 overflow-y-auto overscroll-contain py-5 px-3.5 space-y-6"
+        className="flex-1 overflow-y-auto overscroll-contain pt-3.5 pb-5 px-3.5 space-y-5"
       >
-        {visibleGroups.map((group) => (
-          <div key={group.id}>
-            <p className="px-3 mb-2 text-[11px] font-semibold text-slate-400 dark:text-slate-500 leading-none">
-              {translate(locale, group.i18nKey)}
+        {/* Sidebar Navigation Search Bar */}
+        <div className="relative">
+          <Search className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+          <input
+            ref={isMobile ? undefined : searchInputRef}
+            type="search"
+            value={navSearch}
+            onChange={(e) => setNavSearch(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && filteredFlatItems.length > 0) {
+                e.preventDefault();
+                onSelectPage(filteredFlatItems[0].id);
+                if (isMobile) onCloseMobileMenu();
+              } else if (e.key === 'Escape' && navSearch) {
+                e.preventDefault();
+                setNavSearch('');
+              }
+            }}
+            placeholder={tr(locale, 'Search navigation...')}
+            aria-label={tr(locale, 'Search navigation...')}
+            className="w-full h-9 rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-slate-50/85 dark:bg-slate-900/80 ps-8.5 pe-8 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 hover:border-slate-300 dark:hover:border-slate-700 focus:bg-white dark:focus:bg-slate-950 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:outline-none transition-colors [&::-webkit-search-cancel-button]:hidden"
+          />
+          {navSearch && (
+            <button
+              type="button"
+              onClick={() => setNavSearch('')}
+              aria-label={tr(locale, 'Clear search')}
+              className="absolute end-2 top-1/2 -translate-y-1/2 p-1 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
+        {filteredGroups.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 dark:border-slate-800 px-3 py-5 text-center">
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              {tr(locale, 'No pages match "{0}".', navSearch)}
             </p>
-            <div className="space-y-1">
-              {group.items.map((item) => {
-                const Icon = item.icon;
-                const active = activePage === item.id;
-                const label = translate(locale, item.i18nKey);
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => {
-                      onSelectPage(item.id);
-                      if (isMobile) onCloseMobileMenu();
-                    }}
-                    aria-label={label}
-                    aria-current={active ? 'page' : undefined}
-                    className={`group relative w-full h-10 flex items-center gap-3 px-3 rounded-lg text-[13px] transition-colors duration-150 whitespace-nowrap cursor-pointer ${
-                      active
-                        ? 'bg-[var(--brand-primary)] text-white font-semibold shadow-xs'
-                        : 'text-slate-600 dark:text-slate-300 font-medium hover:bg-slate-100 dark:hover:bg-slate-800/75 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <Icon
-                      className={`h-[17px] w-[17px] shrink-0 transition-colors duration-150 ${
-                        active
-                          ? 'text-white'
-                          : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-200'
-                      }`}
-                    />
-                    <span className="truncate flex-1 text-start">{label}</span>
-                    {item.id === 'notifications' && unreadAlerts > 0 && (
-                      <span
-                        className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
-                          active ? 'text-white/90' : 'text-rose-600 dark:text-rose-400'
-                        }`}
-                      >
-                        {unreadAlerts}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-            </div>
+            <button
+              type="button"
+              onClick={() => setNavSearch('')}
+              className="mt-2 text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:underline cursor-pointer"
+            >
+              {tr(locale, 'Clear search')}
+            </button>
           </div>
-        ))}
+        ) : (
+          filteredGroups.map((group) => (
+            <div key={group.id}>
+              <p className="px-3 mb-2 text-[11px] font-semibold text-slate-400 dark:text-slate-500 leading-none">
+                {translate(locale, group.i18nKey)}
+              </p>
+              <div className="space-y-1">
+                {group.items.map((item) => {
+                  const Icon = item.icon;
+                  const active = activePage === item.id;
+                  const label = translate(locale, item.i18nKey);
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        onSelectPage(item.id);
+                        if (isMobile) onCloseMobileMenu();
+                      }}
+                      aria-label={label}
+                      aria-current={active ? 'page' : undefined}
+                      className={`group relative w-full h-10 flex items-center gap-3 px-3 rounded-lg text-[13px] transition-colors duration-150 whitespace-nowrap cursor-pointer ${
+                        active
+                          ? 'bg-[var(--brand-primary)] text-white font-semibold shadow-xs'
+                          : 'text-slate-600 dark:text-slate-300 font-medium hover:bg-slate-100 dark:hover:bg-slate-800/75 hover:text-slate-900 dark:hover:text-white'
+                      }`}
+                    >
+                      <Icon
+                        className={`h-[17px] w-[17px] shrink-0 transition-colors duration-150 ${
+                          active
+                            ? 'text-white'
+                            : 'text-slate-400 dark:text-slate-500 group-hover:text-slate-700 dark:group-hover:text-slate-200'
+                        }`}
+                      />
+                      <span className="truncate flex-1 text-start">{label}</span>
+                      {item.id === 'notifications' && unreadAlerts > 0 && (
+                        <span
+                          className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
+                            active ? 'text-white/90' : 'text-rose-600 dark:text-rose-400'
+                          }`}
+                        >
+                          {unreadAlerts}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ))
+        )}
       </nav>
     </div>
   );

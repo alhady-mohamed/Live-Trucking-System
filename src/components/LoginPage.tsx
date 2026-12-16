@@ -19,8 +19,10 @@ import type {
 import { apiRequest } from '../lib/api.ts';
 import { tr, translate } from '../lib/i18n.ts';
 import { useFirebase } from '../context/FirebaseProvider.tsx';
+import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { LiquidGlassUtilityGroup } from './LiquidGlassUtilityGroup.tsx';
+import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 interface AuthPayload {
   token: string;
@@ -52,6 +54,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onOpenPublicTracking,
 }) => {
   const { signInWithGoogle } = useFirebase();
+  const isOnline = useOnlineStatus();
 
   const [tab, setTab] = useState<'password' | 'passkey'>('password');
   const [setupMode, setSetupMode] = useState<boolean>(false);
@@ -67,6 +70,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const handleBootstrap = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isOnline) {
+      setError(tr(locale, 'You are currently offline. Connect to the internet to sign in.'));
+      return;
+    }
     if (password.length < 8) {
       setError(tr(locale, 'Administrator password must be at least 8 characters.'));
       return;
@@ -97,6 +104,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   const handlePasswordLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!isOnline) {
+      setError(tr(locale, 'You are currently offline. Connect to the internet to sign in.'));
+      return;
+    }
     setBusy(true);
     try {
       const data = await apiRequest<AuthPayload>('/api/auth/login', {
@@ -113,6 +124,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   const handlePasskeyLogin = async () => {
     setError(null);
+    if (!isOnline) {
+      setError(tr(locale, 'You are currently offline. Connect to the internet to sign in.'));
+      return;
+    }
     setBusy(true);
     try {
       const { options, challengeKey } = await apiRequest<{
@@ -137,6 +152,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
   const handleGoogleSignIn = async () => {
     setError(null);
+    if (!isOnline) {
+      setError(tr(locale, 'You are currently offline. Connect to the internet to sign in.'));
+      return;
+    }
     setBusy(true);
     try {
       const fbUser = await signInWithGoogle(locale);
@@ -185,6 +204,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             darkMode={darkMode}
             onChangeLocale={onChangeLocale}
             onToggleDark={onToggleDark}
+          />
+
+          <PWAInstallButton
+            variant="glass"
+            label={translate(locale, 'install_app')}
           />
 
           <button

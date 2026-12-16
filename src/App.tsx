@@ -25,8 +25,11 @@ import {
 import { isRtlLocale, LOCALE_LABELS, tr, translate } from './lib/i18n.ts';
 import { LocaleProvider } from './context/LocaleContext.tsx';
 import {
+  cacheOfflineSnapshot,
   cacheShipmentsOffline,
+  clearOfflineWorkspaceSnapshots,
   getCachedShipmentsOffline,
+  getOfflineSnapshot,
   listPendingEpods,
   syncPendingEpods,
   type QueuedEpodPayload,
@@ -158,10 +161,14 @@ export default function App() {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Sync dark mode class and theme preference on <html>
+  // Sync dark mode class, theme-color meta tag, and theme preference on <html>
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
     localStorage.setItem('sahan_theme', themeMode);
+    const themeMeta = document.querySelector('meta[name="theme-color"]');
+    if (themeMeta) {
+      themeMeta.setAttribute('content', darkMode ? '#0D1526' : '#0F4C81');
+    }
   }, [darkMode, themeMode]);
 
   // Sync selected system accent palette on <html>
@@ -223,32 +230,56 @@ export default function App() {
     if (canAccessPage(perms, 'fleet') || canAccessPage(perms, 'map')) {
       tasks.push(
         apiRequest<{ vehicles: FleetVehicle[] }>('/api/vehicles')
-          .then((res) => setVehicles(res.vehicles))
-          .catch(() => {})
+          .then((res) => {
+            setVehicles(res.vehicles);
+            void cacheOfflineSnapshot('vehicles', res.vehicles);
+          })
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<FleetVehicle[]>('vehicles');
+            if (Array.isArray(cached) && cached.length > 0) setVehicles(cached);
+          })
       );
     }
 
     if (canAccessPage(perms, 'customers') || canAccessPage(perms, 'fleet')) {
       tasks.push(
         apiRequest<{ loadRequests: LoadRequest[] }>('/api/load-requests')
-          .then((res) => setLoadRequests(res.loadRequests))
-          .catch(() => {})
+          .then((res) => {
+            setLoadRequests(res.loadRequests);
+            void cacheOfflineSnapshot('loadRequests', res.loadRequests);
+          })
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<LoadRequest[]>('loadRequests');
+            if (Array.isArray(cached) && cached.length > 0) setLoadRequests(cached);
+          })
       );
     }
 
     if (canAccessPage(perms, 'customers')) {
       tasks.push(
         apiRequest<{ customers: CustomerCompany[] }>('/api/customers')
-          .then((res) => setCustomers(res.customers))
-          .catch(() => {})
+          .then((res) => {
+            setCustomers(res.customers);
+            void cacheOfflineSnapshot('customers', res.customers);
+          })
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<CustomerCompany[]>('customers');
+            if (Array.isArray(cached) && cached.length > 0) setCustomers(cached);
+          })
       );
     }
 
     if (canAccessPage(perms, 'epod')) {
       tasks.push(
         apiRequest<{ epods: EpodSubmission[] }>('/api/epods')
-          .then((res) => setEpods(res.epods))
-          .catch(() => {})
+          .then((res) => {
+            setEpods(res.epods);
+            void cacheOfflineSnapshot('epods', res.epods);
+          })
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<EpodSubmission[]>('epods');
+            if (Array.isArray(cached) && cached.length > 0) setEpods(cached);
+          })
       );
     }
 
@@ -258,16 +289,32 @@ export default function App() {
           .then((res) => {
             setInventory(res.inventory);
             setWebhookSecretConfigured(res.webhookSecretConfigured);
+            void cacheOfflineSnapshot('inventory', res);
           })
-          .catch(() => {})
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<{
+              inventory: InventoryItem[];
+              webhookSecretConfigured: boolean;
+            }>('inventory');
+            if (cached?.inventory) {
+              setInventory(cached.inventory);
+              setWebhookSecretConfigured(Boolean(cached.webhookSecretConfigured));
+            }
+          })
       );
     }
 
     if (canAccessPage(perms, 'analytics')) {
       tasks.push(
         apiRequest<AnalyticsPayload>('/api/analytics/summary')
-          .then((res) => setAnalytics(res))
-          .catch(() => {})
+          .then((res) => {
+            setAnalytics(res);
+            void cacheOfflineSnapshot('analytics', res);
+          })
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<AnalyticsPayload>('analytics');
+            if (cached) setAnalytics(cached);
+          })
       );
     }
 
@@ -277,8 +324,18 @@ export default function App() {
           .then((res) => {
             setNotifications(res.notifications);
             setAlertRules(res.alertRules);
+            void cacheOfflineSnapshot('notifications', res);
           })
-          .catch(() => {})
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<{
+              notifications: AlertNotification[];
+              alertRules: AlertRule[];
+            }>('notifications');
+            if (cached) {
+              setNotifications(cached.notifications);
+              setAlertRules(cached.alertRules);
+            }
+          })
       );
     }
 
@@ -289,14 +346,36 @@ export default function App() {
             setSystemUsers(res.users);
             setRoles(res.roles);
             setUser((prev) => (prev ? res.users.find((u) => u.id === prev.id) ?? prev : prev));
+            void cacheOfflineSnapshot('management_users', res);
           })
-          .catch(() => {}),
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<{
+              users: PublicSystemUser[];
+              roles: RolePreset[];
+            }>('management_users');
+            if (cached) {
+              setSystemUsers(cached.users);
+              setRoles(cached.roles);
+            }
+          }),
         apiRequest<{ history: HistoryActionEntry[] }>('/api/management/history')
-          .then((res) => setHistoryActions(res.history))
-          .catch(() => {}),
+          .then((res) => {
+            setHistoryActions(res.history);
+            void cacheOfflineSnapshot('management_history', res.history);
+          })
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<HistoryActionEntry[]>('management_history');
+            if (Array.isArray(cached)) setHistoryActions(cached);
+          }),
         apiRequest<{ auditLogs: AuditLogEntry[] }>('/api/management/audit')
-          .then((res) => setAuditLogs(res.auditLogs))
-          .catch(() => {})
+          .then((res) => {
+            setAuditLogs(res.auditLogs);
+            void cacheOfflineSnapshot('management_audit', res.auditLogs);
+          })
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<AuditLogEntry[]>('management_audit');
+            if (Array.isArray(cached)) setAuditLogs(cached);
+          })
       );
     }
 
@@ -306,8 +385,18 @@ export default function App() {
           .then((res) => {
             setBackups(res.backups);
             setBackupEncryptionEnabled(res.encryptionEnabled);
+            void cacheOfflineSnapshot('backups', res);
           })
-          .catch(() => {})
+          .catch(async () => {
+            const cached = await getOfflineSnapshot<{
+              backups: BackupSnapshotMeta[];
+              encryptionEnabled: boolean;
+            }>('backups');
+            if (cached) {
+              setBackups(cached.backups);
+              setBackupEncryptionEnabled(cached.encryptionEnabled);
+            }
+          })
       );
     }
 
@@ -318,9 +407,15 @@ export default function App() {
   // Auto-sync offline ePOD queue when coming back online
   const handleSyncOfflineQueue = useCallback(async () => {
     if (!user || !effectiveRole) return;
-    await syncPendingEpods();
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+      await refreshPendingQueue();
+      return;
+    }
+    const result = await syncPendingEpods();
     await refreshPendingQueue();
-    await loadWorkspaceData(effectiveRole);
+    if (result.synced > 0) {
+      await loadWorkspaceData(effectiveRole);
+    }
   }, [user, effectiveRole, refreshPendingQueue, loadWorkspaceData]);
 
   useEffect(() => {
@@ -383,6 +478,7 @@ export default function App() {
     setUser(null);
     setActualRole(null);
     setEffectiveRole(null);
+    void clearOfflineWorkspaceSnapshots();
     void signOutFirebase().catch(() => {});
   };
 
@@ -398,6 +494,10 @@ export default function App() {
               window.history.replaceState({}, '', window.location.pathname);
             }
           }}
+        />
+        <OfflineIndicator
+          pendingCount={pendingEpods.length}
+          bannerText={translate(locale, 'offline_banner')}
         />
       </LocaleProvider>
     );
@@ -426,6 +526,10 @@ export default function App() {
           onToggleDark={() => setThemeMode(darkMode ? 'light' : 'dark')}
           onAuthenticated={(payload) => void handleAuthenticated(payload)}
           onOpenPublicTracking={(code) => setPublicTrackCode(code || 'SOM-2026-4810')}
+        />
+        <OfflineIndicator
+          pendingCount={pendingEpods.length}
+          bannerText={translate(locale, 'offline_banner')}
         />
       </LocaleProvider>
     );

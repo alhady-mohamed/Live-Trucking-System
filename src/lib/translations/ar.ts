@@ -1324,4 +1324,9 @@ export const AR_PHRASES: Record<string, string> = {
   'Action Type': 'نوع الإجراء',
   'Event Metadata': 'بيانات الحدث',
   'Inspect audit log': 'فحص سجل التدقيق',
+  'Search navigation...': 'ابحث في القائمة...',
+  'No pages match "{0}".': 'لا توجد صفحات تطابق "{0}".',
+  'Offline Mode — Showing last saved shipment telemetry.': 'وضع عدم الاتصال — عرض آخر بيانات تتبع محفوظة للشحنة.',
+  'Unable to locate tracking record while offline.': 'تعذر العثور على سجل التتبع أثناء عدم الاتصال.',
+  'You are currently offline. Connect to the internet to sign in.': 'أنت حاليًا غير متصل بالإنترنت. يرجى الاتصال لتسجيل الدخول.',
 };
