@@ -1,0 +1,6 @@
+{
+  "name": "Sahan Xamuul",
+  "description": "Enterprise freight load tracker, fleet dispatch, and logistics management PWA for Somalia and Horn of Africa trade corridors.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,181 @@
+/**
+ * Phase 0 Payload-First Security TDD Spec for Sahan Xamuul Firestore Rules.
+ * Verifies the "Dirty Dozen" adversarial payloads against firestore.rules.
+ */
+
+export interface SecurityTestCase {
+  id: string;
+  name: string;
+  collectionPath: string;
+  operation: 'get' | 'list' | 'create' | 'update' | 'delete';
+  auth: { uid: string; email: string; email_verified: boolean } | null;
+  payload?: Record<string, unknown>;
+  expected: 'PERMISSION_DENIED' | 'ALLOWED';
+  enforcedByPillar: string;
+}
+
+export const DIRTY_DOZEN_CASES: SecurityTestCase[] = [
+  {
+    id: 'DD-01',
+    name: 'Shadow Field Injection on Shipment Create',
+    collectionPath: '/shipments/ship-shadow-1',
+    operation: 'create',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: {
+      id: 'ship-shadow-1',
+      trackingCode: 'SOM-2026-9001',
+      ownerId: 'user-a',
+      origin: 'Muqdisho',
+      destination: 'Berbera',
+      status: 'Pending',
+      progressPct: 0,
+      weightTons: 18,
+      cargoSummary: 'Medical supplies',
+      lat: 2.0469,
+      lng: 45.3182,
+      isVerified: true, // Ghost field
+    },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 2: Strict keys().hasOnly() blueprint',
+  },
+  {
+    id: 'DD-02',
+    name: 'Identity Spoofing (ownerId mismatch)',
+    collectionPath: '/shipments/ship-spoof-1',
+    operation: 'create',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: {
+      id: 'ship-spoof-1',
+      trackingCode: 'SOM-2026-9002',
+      ownerId: 'user-b',
+      origin: 'Muqdisho',
+      destination: 'Garoowe',
+      status: 'Pending',
+      progressPct: 0,
+      weightTons: 12,
+      cargoSummary: 'Grain sacks',
+      lat: 2.0469,
+      lng: 45.3182,
+    },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 2: Identity Integrity (ownerId == request.auth.uid)',
+  },
+  {
+    id: 'DD-03',
+    name: 'Unverified Email Admin Spoof',
+    collectionPath: '/admins/attacker-uid',
+    operation: 'create',
+    auth: { uid: 'attacker-uid', email: 'meta.mainacount@gmail.com', email_verified: false },
+    payload: { uid: 'attacker-uid', grantedBy: 'attacker-uid' },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Email Verification Gate (email_verified == true)',
+  },
+  {
+    id: 'DD-04',
+    name: 'Self-Assigned Admin Role on Profile Create',
+    collectionPath: '/users/user-a',
+    operation: 'create',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: { uid: 'user-a', displayName: 'Attacker', role: 'admin' },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 4 & Anti-Privilege Escalation (role == operator on self-create)',
+  },
+  {
+    id: 'DD-05',
+    name: 'Role Escalation on Profile Update',
+    collectionPath: '/users/user-a',
+    operation: 'update',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: { role: 'admin' },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 4: Action-Based affectedKeys().hasOnly()',
+  },
+  {
+    id: 'DD-06',
+    name: 'Cross-User PII Read Attempt',
+    collectionPath: '/users/user-a/private/info',
+    operation: 'get',
+    auth: { uid: 'user-b', email: 'b@sahanxamuul.so', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 6: PII Isolation Split Collection',
+  },
+  {
+    id: 'DD-07',
+    name: 'Unfiltered Collection List Scraping',
+    collectionPath: '/shipments',
+    operation: 'list',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 8: Secure List Queries (resource.data.ownerId == request.auth.uid)',
+  },
+  {
+    id: 'DD-08',
+    name: 'Orphaned ePOD Creation (Missing Parent Shipment)',
+    collectionPath: '/epods/epod-orphan-1',
+    operation: 'create',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: {
+      id: 'epod-orphan-1',
+      ownerId: 'user-a',
+      shipmentId: 'nonexistent-shipment-999',
+      trackingCode: 'SOM-2026-9999',
+      recipientName: 'Hassan Ali',
+      verificationHash: 'sha256-abcdef123456',
+      gpsLat: 9.56,
+      gpsLng: 44.065,
+    },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Global Consistency Invariant (exists parent shipment)',
+  },
+  {
+    id: 'DD-09',
+    name: 'Terminal State Mutation on Delivered Shipment',
+    collectionPath: '/shipments/ship-delivered-1',
+    operation: 'update',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: { status: 'In-Transit' },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Terminal State Locking (existing().status != Delivered)',
+  },
+  {
+    id: 'DD-10',
+    name: 'Client Timestamp Forgery on Create',
+    collectionPath: '/vehicles/veh-forge-1',
+    operation: 'create',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: {
+      id: 'veh-forge-1',
+      ownerId: 'user-a',
+      plateNumber: 'SOM-1029',
+      vehicleType: '40ft Container Truck',
+      carrierName: 'Horn Freight',
+      capacityTons: 32,
+      status: 'Available',
+      currentHub: 'Muqdisho',
+      createdAt: '2020-01-01T00:00:00.000Z',
+      updatedAt: '2020-01-01T00:00:00.000Z',
+    },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Temporal Integrity (incoming().createdAt == request.time)',
+  },
+  {
+    id: 'DD-11',
+    name: 'Value Poisoning on Allowed Update Field',
+    collectionPath: '/shipments/ship-active-1',
+    operation: 'update',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: { status: 'INVALID_HUGE_STRING_'.repeat(500) },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 2: Anti-Update-Gap isValidShipment(incoming())',
+  },
+  {
+    id: 'DD-12',
+    name: 'Path ID Poisoning (Invalid Characters / Length)',
+    collectionPath: '/shipments/' + 'x'.repeat(200),
+    operation: 'create',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    payload: { id: 'x'.repeat(200) },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 3: Path Variable Hardening isValidId()',
+  },
+];

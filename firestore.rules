@@ -1,0 +1,534 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // =========================================================================
+    // GLOBAL SAFETY NET — Default Deny All
+    // =========================================================================
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // REUSABLE HARDENED PRIMITIVES
+    // =========================================================================
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerified() &&
+        request.auth.token.email == 'meta.mainacount@gmail.com';
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() ||
+        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTrackingCode(code) {
+      return code is string &&
+        code.size() >= 5 &&
+        code.size() <= 32 &&
+        code.matches('^SOM-[0-9]{4}-[0-9A-Z]{4,10}$');
+    }
+
+    // =========================================================================
+    // ENTITY VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
+    // =========================================================================
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'role', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'displayName', 'role', 'terminal', 'region', 'createdAt', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.displayName, 1, 100) &&
+        data.role in ['operator', 'dispatcher', 'driver', 'admin'] &&
+        (!('terminal' in data) || isValidString(data.terminal, 0, 80)) &&
+        (!('region' in data) || isValidString(data.region, 0, 80)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data) {
+      return data.keys().hasAll(['uid', 'email', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'phone', 'preferredLocale', 'updatedAt']) &&
+        isValidId(data.uid) &&
+        isValidString(data.email, 3, 160) &&
+        (!('phone' in data) || isValidString(data.phone, 0, 40)) &&
+        (!('preferredLocale' in data) || data.preferredLocale in ['en', 'so', 'ar', 'am', 'sw', 'om', 'ti', 'fr', 'it', 'tr', 'es', 'de', 'pt', 'zh', 'hi']) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAdminRecord(data) {
+      return data.keys().hasAll(['uid', 'grantedBy', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'grantedBy', 'createdAt']) &&
+        isValidId(data.uid) &&
+        isValidId(data.grantedBy) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidShipment(data) {
+      return data.keys().hasAll([
+          'id', 'trackingCode', 'ownerId', 'origin', 'destination',
+          'status', 'progressPct', 'weightTons', 'cargoSummary',
+          'lat', 'lng', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'trackingCode', 'ownerId', 'origin', 'destination',
+          'status', 'progressPct', 'weightTons', 'cargoSummary',
+          'vehiclePlate', 'driverName', 'lat', 'lng', 'speedKmh',
+          'heading', 'freightRateUsd', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidTrackingCode(data.trackingCode) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.origin, 2, 64) &&
+        isValidString(data.destination, 2, 64) &&
+        data.status in ['Pending', 'Dispatched', 'In-Transit', 'Delayed', 'Delivered'] &&
+        data.progressPct is number && data.progressPct >= 0 && data.progressPct <= 100 &&
+        data.weightTons is number && data.weightTons > 0 && data.weightTons <= 500 &&
+        isValidString(data.cargoSummary, 2, 160) &&
+        (!('vehiclePlate' in data) || isValidString(data.vehiclePlate, 0, 32)) &&
+        (!('driverName' in data) || isValidString(data.driverName, 0, 80)) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        (!('speedKmh' in data) || (data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 180)) &&
+        (!('heading' in data) || (data.heading is number && data.heading >= 0 && data.heading <= 360)) &&
+        (!('freightRateUsd' in data) || (data.freightRateUsd is number && data.freightRateUsd >= 0 && data.freightRateUsd <= 1000000)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFleetVehicle(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'plateNumber', 'vehicleType', 'carrierName',
+          'capacityTons', 'status', 'currentHub', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'plateNumber', 'vehicleType', 'carrierName',
+          'capacityTons', 'status', 'currentHub', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.plateNumber, 3, 24) &&
+        isValidString(data.vehicleType, 2, 48) &&
+        isValidString(data.carrierName, 2, 100) &&
+        data.capacityTons is number && data.capacityTons > 0 && data.capacityTons <= 200 &&
+        data.status in ['Available', 'On-Route', 'Maintenance'] &&
+        isValidString(data.currentHub, 2, 64) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLoadRequest(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'referenceCode', 'origin', 'destination',
+          'cargoType', 'weightTons', 'vehicleType', 'priority',
+          'status', 'budgetUsd', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'referenceCode', 'origin', 'destination',
+          'cargoType', 'weightTons', 'vehicleType', 'priority',
+          'status', 'budgetUsd', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.referenceCode, 4, 32) &&
+        isValidString(data.origin, 2, 64) &&
+        isValidString(data.destination, 2, 64) &&
+        isValidString(data.cargoType, 2, 100) &&
+        data.weightTons is number && data.weightTons > 0 && data.weightTons <= 500 &&
+        isValidString(data.vehicleType, 2, 48) &&
+        data.priority in ['Standard', 'Priority', 'Urgent'] &&
+        data.status in ['Pending Review', 'Approved & Open', 'Assigned', 'Fulfilled', 'Rejected'] &&
+        data.budgetUsd is number && data.budgetUsd >= 0 && data.budgetUsd <= 1000000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInventoryItem(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'sku', 'name', 'category',
+          'warehouseHub', 'quantity', 'reorderThreshold', 'unit',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'sku', 'name', 'category',
+          'warehouseHub', 'quantity', 'reorderThreshold', 'unit',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.sku, 2, 40) &&
+        isValidString(data.name, 2, 120) &&
+        isValidString(data.category, 2, 64) &&
+        isValidString(data.warehouseHub, 2, 64) &&
+        data.quantity is number && data.quantity >= 0 && data.quantity <= 10000000 &&
+        data.reorderThreshold is number && data.reorderThreshold >= 0 && data.reorderThreshold <= 10000000 &&
+        isValidString(data.unit, 1, 24) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidEpodReceipt(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'shipmentId', 'trackingCode', 'recipientName',
+          'verificationHash', 'gpsLat', 'gpsLng', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'shipmentId', 'trackingCode', 'recipientName',
+          'verificationHash', 'gpsLat', 'gpsLng', 'notes', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidId(data.shipmentId) &&
+        isValidTrackingCode(data.trackingCode) &&
+        isValidString(data.recipientName, 2, 100) &&
+        isValidString(data.verificationHash, 8, 128) &&
+        data.gpsLat is number && data.gpsLat >= -90 && data.gpsLat <= 90 &&
+        data.gpsLng is number && data.gpsLng >= -180 && data.gpsLng <= 180 &&
+        (!('notes' in data) || isValidString(data.notes, 0, 400)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidOrganizationConfig(data) {
+      return data.keys().hasAll([
+          'orgId', 'companyName', 'headquartersCity', 'defaultLocale',
+          'currency', 'requireAdminApprovalForLoads', 'onlyIdleVehiclesCanApply',
+          'autoDispatchShipmentOnAccept', 'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'orgId', 'companyName', 'headquartersCity', 'defaultLocale',
+          'currency', 'requireAdminApprovalForLoads', 'onlyIdleVehiclesCanApply',
+          'autoDispatchShipmentOnAccept', 'updatedBy', 'updatedAt'
+        ]) &&
+        isValidId(data.orgId) &&
+        isValidString(data.companyName, 2, 100) &&
+        isValidString(data.headquartersCity, 2, 64) &&
+        data.defaultLocale in ['en', 'so', 'ar', 'am', 'sw', 'om', 'ti', 'fr', 'it', 'tr', 'es', 'de', 'pt', 'zh', 'hi'] &&
+        data.currency in ['USD', 'SOS'] &&
+        data.requireAdminApprovalForLoads is bool &&
+        data.onlyIdleVehiclesCanApply is bool &&
+        data.autoDispatchShipmentOnAccept is bool &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION: /users/{userId} (Public-Safe Profile + Isolated PII Subcollection)
+    // =========================================================================
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (
+          (isOwner(userId) && incoming().role == 'operator') ||
+          isAdmin()
+        );
+
+      allow update: if isVerified() &&
+        isValidId(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().role == existing().role &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'terminal', 'region', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+
+      // Isolated PII subcollection (strictly owner or admin)
+      match /private/{docId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+        allow create: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == userId &&
+          incoming().updatedAt == request.time &&
+          (isOwner(userId) || isAdmin());
+
+        allow update: if isVerified() &&
+          isValidId(userId) &&
+          isValidId(docId) &&
+          isValidUserPrivateInfo(incoming()) &&
+          incoming().uid == existing().uid &&
+          incoming().updatedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'preferredLocale', 'updatedAt']) &&
+          (isOwner(userId) || isAdmin());
+
+        allow delete: if isAdmin() && isValidId(userId) && isValidId(docId);
+      }
+    }
+
+    // =========================================================================
+    // COLLECTION: /admins/{uid}
+    // =========================================================================
+    match /admins/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(uid) &&
+        isValidAdminRecord(incoming()) &&
+        incoming().uid == uid &&
+        incoming().grantedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(uid) && uid != request.auth.uid;
+    }
+
+    // =========================================================================
+    // COLLECTION: /shipments/{shipmentId}
+    // =========================================================================
+    match /shipments/{shipmentId} {
+      allow get: if isSignedIn() && isValidId(shipmentId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(shipmentId) &&
+        isValidShipment(incoming()) &&
+        incoming().id == shipmentId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(shipmentId) &&
+        isValidShipment(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().trackingCode == existing().trackingCode &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'Delivered' &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'progressPct', 'lat', 'lng', 'speedKmh', 'heading', 'updatedAt'
+              ]) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'vehiclePlate', 'driverName', 'status', 'freightRateUsd', 'updatedAt'
+              ])
+            )
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(shipmentId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /vehicles/{vehicleId}
+    // =========================================================================
+    match /vehicles/{vehicleId} {
+      allow get: if isSignedIn() && isValidId(vehicleId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(vehicleId) &&
+        isValidFleetVehicle(incoming()) &&
+        incoming().id == vehicleId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(vehicleId) &&
+        isValidFleetVehicle(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'currentHub', 'capacityTons', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /loadRequests/{requestId}
+    // =========================================================================
+    match /loadRequests/{requestId} {
+      allow get: if isSignedIn() && isValidId(requestId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(requestId) &&
+        isValidLoadRequest(incoming()) &&
+        incoming().id == requestId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(requestId) &&
+        isValidLoadRequest(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().referenceCode == existing().referenceCode &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            existing().status != 'Fulfilled' &&
+            existing().status != 'Rejected' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'priority', 'budgetUsd', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(requestId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /inventory/{itemId}
+    // =========================================================================
+    match /inventory/{itemId} {
+      allow get: if isSignedIn() && isValidId(itemId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(itemId) &&
+        isValidInventoryItem(incoming()) &&
+        incoming().id == itemId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(itemId) &&
+        isValidInventoryItem(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().sku == existing().sku &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'quantity', 'reorderThreshold', 'warehouseHub', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(itemId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /epods/{epodId}
+    // =========================================================================
+    match /epods/{epodId} {
+      allow get: if isSignedIn() && isValidId(epodId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(epodId) &&
+        isValidEpodReceipt(incoming()) &&
+        incoming().id == epodId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/shipments/$(incoming().shipmentId));
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(epodId);
+    }
+
+    // =========================================================================
+    // COLLECTION: /organizations/{orgId}
+    // =========================================================================
+    match /organizations/{orgId} {
+      allow get: if isSignedIn() && isValidId(orgId) && (orgId == 'default' || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(orgId) &&
+        isValidOrganizationConfig(incoming()) &&
+        incoming().orgId == orgId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(orgId) &&
+        isValidOrganizationConfig(incoming()) &&
+        incoming().orgId == existing().orgId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow delete: if false;
+    }
+  }
+}

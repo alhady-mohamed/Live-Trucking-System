@@ -1,0 +1,86 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: 'Plus Jakarta Sans', 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Public Sans', 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+  --font-mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, monospace;
+  --color-navy-900: #092E4F;
+  --color-navy-800: #0C3D68;
+  --color-navy-700: #0F4C81;
+  --color-navy-600: #16609F;
+  --color-navy-50: #EFF6FC;
+}
+
+:root,
+[data-accent='ocean'] {
+  --brand-primary: #0F4C81;
+  --brand-hover: #0C3D68;
+  --brand-soft: #EFF6FC;
+  --brand-dark-accent: #38BDF8;
+}
+
+[data-accent='indigo'] {
+  --brand-primary: #3730A3;
+  --brand-hover: #312E81;
+  --brand-soft: #EEF2FF;
+  --brand-dark-accent: #818CF8;
+}
+
+[data-accent='emerald'] {
+  --brand-primary: #047857;
+  --brand-hover: #065F46;
+  --brand-soft: #ECFDF5;
+  --brand-dark-accent: #34D399;
+}
+
+[data-accent='amber'] {
+  --brand-primary: #B45309;
+  --brand-hover: #92400E;
+  --brand-soft: #FFFBEB;
+  --brand-dark-accent: #FBBF24;
+}
+
+[data-accent='crimson'] {
+  --brand-primary: #BE123C;
+  --brand-hover: #9F1239;
+  --brand-soft: #FFF1F2;
+  --brand-dark-accent: #FB7185;
+}
+
+[data-accent='slate'] {
+  --brand-primary: #1E293B;
+  --brand-hover: #0F172A;
+  --brand-soft: #F1F5F9;
+  --brand-dark-accent: #94A3B8;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    scrollbar-gutter: stable;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  .dark body {
+    letter-spacing: 0.008em;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

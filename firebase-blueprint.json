@@ -1,0 +1,577 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public-safe operator profile without PII (PII is isolated in /users/{userId}/private/info).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "role": {
+          "type": "string",
+          "enum": ["operator", "dispatcher", "driver", "admin"]
+        },
+        "terminal": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII document strictly readable/writable only by the owning user or verified admin.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "preferredLocale": {
+          "type": "string",
+          "enum": ["en", "so", "ar", "am", "sw", "om", "ti", "fr", "it", "tr", "es", "de", "pt", "zh", "hi"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "updatedAt"]
+    },
+    "AdminRecord": {
+      "title": "AdminRecord",
+      "description": "Trusted server/admin-managed registry of Firebase UIDs granted administrative authority.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "grantedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "grantedBy", "createdAt"]
+    },
+    "Shipment": {
+      "title": "Shipment",
+      "description": "Cloud-synced Horn of Africa freight shipment record (no customer PII).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackingCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^SOM-[0-9]{4}-[0-9A-Z]{4,10}$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending", "Dispatched", "In-Transit", "Delayed", "Delivered"]
+        },
+        "progressPct": {
+          "type": "number"
+        },
+        "weightTons": {
+          "type": "number"
+        },
+        "cargoSummary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "vehiclePlate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "driverName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "speedKmh": {
+          "type": "number"
+        },
+        "heading": {
+          "type": "number"
+        },
+        "freightRateUsd": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "trackingCode",
+        "ownerId",
+        "origin",
+        "destination",
+        "status",
+        "progressPct",
+        "weightTons",
+        "cargoSummary",
+        "lat",
+        "lng",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FleetVehicle": {
+      "title": "FleetVehicle",
+      "description": "Cloud-synced commercial truck or trailer unit registered in Sahan Xamuul.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "plateNumber": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 24
+        },
+        "vehicleType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "carrierName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "capacityTons": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Available", "On-Route", "Maintenance"]
+        },
+        "currentHub": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "plateNumber",
+        "vehicleType",
+        "carrierName",
+        "capacityTons",
+        "status",
+        "currentHub",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LoadRequest": {
+      "title": "LoadRequest",
+      "description": "Cloud-synced freight load submission for carrier bidding and dispatch.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "referenceCode": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 32
+        },
+        "origin": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "destination": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "cargoType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "weightTons": {
+          "type": "number"
+        },
+        "vehicleType": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "priority": {
+          "type": "string",
+          "enum": ["Standard", "Priority", "Urgent"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pending Review", "Approved & Open", "Assigned", "Fulfilled", "Rejected"]
+        },
+        "budgetUsd": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "referenceCode",
+        "origin",
+        "destination",
+        "cargoType",
+        "weightTons",
+        "vehicleType",
+        "priority",
+        "status",
+        "budgetUsd",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "InventoryItem": {
+      "title": "InventoryItem",
+      "description": "Cloud-synced warehouse SKU stock level across Horn of Africa hubs.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sku": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "category": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "warehouseHub": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "quantity": {
+          "type": "number"
+        },
+        "reorderThreshold": {
+          "type": "number"
+        },
+        "unit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "sku",
+        "name",
+        "category",
+        "warehouseHub",
+        "quantity",
+        "reorderThreshold",
+        "unit",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "EpodReceipt": {
+      "title": "EpodReceipt",
+      "description": "Compact verified Electronic Proof of Delivery record linked to a Shipment (no base64 media).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "shipmentId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "trackingCode": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 32,
+          "pattern": "^SOM-[0-9]{4}-[0-9A-Z]{4,10}$"
+        },
+        "recipientName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "verificationHash": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "gpsLat": {
+          "type": "number"
+        },
+        "gpsLng": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "shipmentId",
+        "trackingCode",
+        "recipientName",
+        "verificationHash",
+        "gpsLat",
+        "gpsLng",
+        "createdAt"
+      ]
+    },
+    "OrganizationConfig": {
+      "title": "OrganizationConfig",
+      "description": "Cloud-synced Sahan Xamuul company settings and dispatch governance toggles.",
+      "type": "object",
+      "properties": {
+        "orgId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "headquartersCity": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "defaultLocale": {
+          "type": "string",
+          "enum": ["en", "so", "ar", "am", "sw", "om", "ti", "fr", "it", "tr", "es", "de", "pt", "zh", "hi"]
+        },
+        "currency": {
+          "type": "string",
+          "enum": ["USD", "SOS"]
+        },
+        "requireAdminApprovalForLoads": {
+          "type": "boolean"
+        },
+        "onlyIdleVehiclesCanApply": {
+          "type": "boolean"
+        },
+        "autoDispatchShipmentOnAccept": {
+          "type": "boolean"
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "orgId",
+        "companyName",
+        "headquartersCity",
+        "defaultLocale",
+        "currency",
+        "requireAdminApprovalForLoads",
+        "onlyIdleVehiclesCanApply",
+        "autoDispatchShipmentOnAccept",
+        "updatedBy",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Public-safe operator profile documents keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Strictly isolated PII subcollection (email, phone) accessible only to the owner or verified admin."
+    },
+    "/admins/{uid}": {
+      "schema": { "$ref": "#/entities/AdminRecord" },
+      "description": "Trusted admin role registry keyed by Firebase Auth UID."
+    },
+    "/shipments/{shipmentId}": {
+      "schema": { "$ref": "#/entities/Shipment" },
+      "description": "Cloud-synced freight shipment records for Horn of Africa trade corridors."
+    },
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/FleetVehicle" },
+      "description": "Cloud-synced commercial fleet vehicles."
+    },
+    "/loadRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/LoadRequest" },
+      "description": "Cloud-synced freight load requests."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Cloud-synced warehouse SKU inventory records."
+    },
+    "/epods/{epodId}": {
+      "schema": { "$ref": "#/entities/EpodReceipt" },
+      "description": "Verified compact ePOD receipts linked to existing shipments."
+    },
+    "/organizations/{orgId}": {
+      "schema": { "$ref": "#/entities/OrganizationConfig" },
+      "description": "Organization configuration document for Sahan Xamuul."
+    }
+  }
+}
