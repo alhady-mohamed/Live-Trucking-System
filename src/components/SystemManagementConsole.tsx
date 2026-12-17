@@ -11,7 +11,6 @@ import {
   Eye,
   EyeOff,
   FileSearch,
-  Fingerprint,
   History,
   KeyRound,
   LayoutGrid,
@@ -2672,7 +2671,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       placeholder={
                         editingUser
                           ? tr('Leave blank to keep existing password')
-                          : tr('Enter at least 6 characters (or leave blank for SSO/passkey)')
+                          : tr('Enter at least 6 characters')
                       }
                       className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-10 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
                     />
@@ -2820,8 +2819,8 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
               {/* Scrollable Body */}
               <div className="overflow-y-auto divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
                 {/* 1. Executive Summary Strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 bg-slate-50/50 dark:bg-slate-950/35">
-                  <div className="px-5 py-3.5 border-e border-b sm:border-b-0 border-slate-200/80 dark:border-slate-800/80">
+                <div className="grid grid-cols-1 sm:grid-cols-3 bg-slate-50/50 dark:bg-slate-950/35">
+                  <div className="px-5 py-3.5 border-b sm:border-b-0 sm:border-e border-slate-200/80 dark:border-slate-800/80">
                     <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       {tr('Granted Powers')}
                     </p>
@@ -2831,14 +2830,6 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                     </p>
                   </div>
                   <div className="px-5 py-3.5 border-b sm:border-b-0 sm:border-e border-slate-200/80 dark:border-slate-800/80">
-                    <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                      {tr('Enrolled Passkeys')}
-                    </p>
-                    <p dir="ltr" className="mt-1 font-mono text-lg font-semibold tabular-nums text-slate-900 dark:text-slate-100 text-start">
-                      {liveDossierUser.passkeyCount}
-                    </p>
-                  </div>
-                  <div className="px-5 py-3.5 border-e border-slate-200/80 dark:border-slate-800/80">
                     <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                       {tr('Audit Events')}
                     </p>
@@ -3034,39 +3025,8 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   </div>
                 )}
 
-                {/* 4. Passkeys & Recent Activity */}
-                <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-                  <div className="space-y-2.5">
-                    <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
-                      <Fingerprint className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
-                      <span>{tr('Registered WebAuthn Passkeys')}</span>
-                    </h4>
-                    {liveDossierUser.passkeys && liveDossierUser.passkeys.length > 0 ? (
-                      <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70 border-t border-slate-200/70 dark:border-slate-800/70">
-                        {liveDossierUser.passkeys.map((pk) => (
-                          <div key={pk.id} className="py-2 flex items-center justify-between gap-3">
-                            <div className="min-w-0">
-                              <p className="font-medium text-slate-900 dark:text-slate-100 truncate">
-                                {pk.label}
-                              </p>
-                              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                                {tVal(pk.deviceType || 'Authenticator')} ·{' '}
-                                {pk.backedUp ? tr('Synced') : tr('Hardware-bound')}
-                              </p>
-                            </div>
-                            <span dir="ltr" className="font-mono text-[11px] tabular-nums text-slate-400 shrink-0">
-                              {new Date(pk.createdAt).toLocaleDateString(locale)}
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {tr('No biometric passkeys have been enrolled for this account.')}
-                      </p>
-                    )}
-                  </div>
-
+                {/* 4. Recent Activity */}
+                <div className="p-5 sm:p-6">
                   <div className="space-y-2.5">
                     <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100 inline-flex items-center gap-1.5">
                       <History className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />

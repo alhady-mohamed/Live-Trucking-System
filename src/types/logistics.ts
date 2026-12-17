@@ -48,17 +48,6 @@ export interface RolePreset {
 
 export type UserAccountStatus = 'Active' | 'Locked' | 'Disabled';
 
-export interface StoredPasskey {
-  id: string;
-  publicKey: string; // base64url
-  counter: number;
-  deviceType?: string;
-  backedUp?: boolean;
-  transports?: string[];
-  label: string;
-  createdAt: string;
-}
-
 export interface SystemUser {
   id: string;
   username: string;
@@ -73,15 +62,12 @@ export interface SystemUser {
   region?: string;
   avatarUrl?: string;
   passwordHash: string;
-  passkeys: StoredPasskey[];
   lastLoginAt?: string;
   createdAt: string;
   updatedAt: string;
 }
 
-export type PublicSystemUser = Omit<SystemUser, 'passwordHash'> & {
-  passkeyCount: number;
-};
+export type PublicSystemUser = Omit<SystemUser, 'passwordHash'>;
 
 export interface SomaliHub {
   id: string;

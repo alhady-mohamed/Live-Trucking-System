@@ -565,7 +565,7 @@ function buildCollectionsPayload(
       },
     })),
 
-    // User directory with salted scrypt passwordHash (never plaintext) + passkey count.
+    // User directory with salted scrypt passwordHash (never plaintext).
     // Note: `passwordReset` is managed as a one-time recovery field in Firestore Console and is
     // intentionally omitted here so background merge writes never overwrite a pending Console reset.
     users: db.users.map((u) => ({
@@ -584,7 +584,6 @@ function buildCollectionsPayload(
         linkedDriverId: u.linkedDriverId ?? null,
         passwordHash: u.passwordHash || '',
         hasPassword: Boolean(u.passwordHash),
-        passkeyCount: u.passkeys?.length ?? 0,
         lastLoginAt: u.lastLoginAt ?? null,
         createdAt: u.createdAt,
         updatedAt: u.updatedAt,
@@ -1114,7 +1113,6 @@ export async function hydrateDatabaseFromFirestore(
           avatarUrl: local?.avatarUrl,
           linkedDriverId: typeof d.linkedDriverId === 'string' ? d.linkedDriverId : undefined,
           passwordHash: typeof d.passwordHash === 'string' ? d.passwordHash : local?.passwordHash || '',
-          passkeys: local?.passkeys ?? [],
           lastLoginAt: typeof d.lastLoginAt === 'string' ? d.lastLoginAt : undefined,
           createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
           updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : nowIso,

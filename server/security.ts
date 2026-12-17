@@ -220,21 +220,3 @@ export function validateOutboundWebhookUrl(rawUrl: string): { valid: boolean; re
   }
   return { valid: true };
 }
-
-// Ephemeral in-memory WebAuthn challenge store (5-minute TTL)
-const webauthnChallenges = new Map<string, { challenge: string; userId?: string; expiresAt: number }>();
-
-export function saveWebAuthnChallenge(key: string, challenge: string, userId?: string): void {
-  const now = Date.now();
-  for (const [k, v] of webauthnChallenges.entries()) {
-    if (v.expiresAt < now) webauthnChallenges.delete(k);
-  }
-  webauthnChallenges.set(key, { challenge, userId, expiresAt: now + 5 * 60 * 1000 });
-}
-
-export function consumeWebAuthnChallenge(key: string): { challenge: string; userId?: string } | null {
-  const item = webauthnChallenges.get(key);
-  webauthnChallenges.delete(key);
-  if (!item || Date.now() > item.expiresAt) return null;
-  return { challenge: item.challenge, userId: item.userId };
-}

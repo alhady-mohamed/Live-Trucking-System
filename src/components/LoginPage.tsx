@@ -1,11 +1,8 @@
 import React, { useState } from 'react';
-import { startAuthentication } from '@simplewebauthn/browser';
 import {
   ArrowRight,
   Eye,
   EyeOff,
-  Fingerprint,
-  KeyRound,
   Lock,
   Package,
   ShieldCheck,
@@ -54,7 +51,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 }) => {
   const isOnline = useOnlineStatus();
 
-  const [tab, setTab] = useState<'password' | 'passkey'>('password');
   const [setupMode, setSetupMode] = useState<boolean>(false);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -115,34 +111,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       onAuthenticated(data);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(locale, 'Authentication failed.'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handlePasskeyLogin = async () => {
-    setError(null);
-    if (!isOnline) {
-      setError(tr(locale, 'You are currently offline. Connect to the internet to sign in.'));
-      return;
-    }
-    setBusy(true);
-    try {
-      const { options, challengeKey } = await apiRequest<{
-        options: Parameters<typeof startAuthentication>[0]['optionsJSON'];
-        challengeKey: string;
-      }>('/api/auth/passkey/login-options', {
-        method: 'POST',
-        body: JSON.stringify({ identifier: identifier.trim() || undefined }),
-      });
-      const assertion = await startAuthentication({ optionsJSON: options });
-      const data = await apiRequest<AuthPayload>('/api/auth/passkey/login-verify', {
-        method: 'POST',
-        body: JSON.stringify({ challengeKey, response: assertion }),
-      });
-      onAuthenticated(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : tr(locale, 'Passkey authentication cancelled or failed.'));
     } finally {
       setBusy(false);
     }
@@ -336,131 +304,61 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </p>
                 )}
 
-                {/* Frosted Liquid Glass Segmented Password / Passkey Control */}
-                <div className="mt-4 grid grid-cols-2 gap-1 rounded-2xl border border-white/70 dark:border-white/[0.12] bg-slate-900/[0.06] dark:bg-white/[0.05] backdrop-blur-md p-1 shadow-[inset_0_1px_2px_rgba(15,23,42,0.08)]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTab('password');
-                      setError(null);
-                    }}
-                    className={`h-8.5 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-all duration-150 cursor-pointer ${
-                      tab === 'password'
-                        ? 'bg-white/90 dark:bg-white/[0.15] border border-white dark:border-white/[0.24] text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] shadow-[0_4px_12px_-3px_rgba(15,76,129,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_4px_14px_-3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.24)]'
-                        : 'border border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <KeyRound className="h-3.5 w-3.5" />
-                    <span>{translate(locale, 'password_tab')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTab('passkey');
-                      setError(null);
-                    }}
-                    className={`h-8.5 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-all duration-150 cursor-pointer ${
-                      tab === 'passkey'
-                        ? 'bg-white/90 dark:bg-white/[0.15] border border-white dark:border-white/[0.24] text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] shadow-[0_4px_12px_-3px_rgba(15,76,129,0.18),inset_0_1px_0_rgba(255,255,255,0.95)] dark:shadow-[0_4px_14px_-3px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.24)]'
-                        : 'border border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white'
-                    }`}
-                  >
-                    <Fingerprint className="h-3.5 w-3.5" />
-                    <span>{translate(locale, 'passkey_tab')}</span>
-                  </button>
-                </div>
-
-                {tab === 'password' ? (
-                  <form onSubmit={handlePasswordLogin} className="mt-3.5 space-y-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        {tr(locale, 'Username or email')}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder={tr(locale, 'Enter your username or email')}
-                        className="w-full h-9.5 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        {tr(locale, 'Password')}
-                      </label>
-                      <div className="relative">
-                        <input
-                          type={showPassword ? 'text' : 'password'}
-                          required
-                          value={password}
-                          onChange={(e) => setPassword(e.target.value)}
-                          placeholder="••••••••"
-                          className="w-full h-9.5 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md ps-3 pe-10 text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => setShowPassword((prev) => !prev)}
-                          aria-label={showPassword ? tr(locale, 'Hide password') : tr(locale, 'Show password')}
-                          className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors cursor-pointer"
-                        >
-                          {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                        </button>
-                      </div>
-                    </div>
-
-                    {error && (
-                      <p className="rounded-xl bg-rose-500/12 dark:bg-rose-950/60 backdrop-blur-md border border-rose-300/70 dark:border-rose-800/70 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
-                        {error}
-                      </p>
-                    )}
-
-                    <button
-                      type="submit"
-                      disabled={busy}
-                      className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/25 px-4 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_var(--brand-primary),inset_0_1px_0_rgba(255,255,255,0.38)] active:scale-[0.985] disabled:opacity-60 transition-all duration-150 cursor-pointer"
-                    >
-                      <Lock className="h-3.5 w-3.5" />
-                      <span>{busy ? tr(locale, 'Verifying...') : translate(locale, 'sign_in')}</span>
-                      <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
-                    </button>
-                  </form>
-                ) : (
-                  <div className="mt-3.5 space-y-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
-                        {tr(locale, 'Username or email (optional)')}
-                      </label>
-                      <input
-                        type="text"
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder={tr(locale, 'Enter your username or email')}
-                        className="w-full h-9.5 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
-                      />
-                    </div>
-
-                    {error && (
-                      <p className="rounded-xl bg-rose-500/12 dark:bg-rose-950/60 backdrop-blur-md border border-rose-300/70 dark:border-rose-800/70 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
-                        {error}
-                      </p>
-                    )}
-
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handlePasskeyLogin()}
-                      className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/25 px-4 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_var(--brand-primary),inset_0_1px_0_rgba(255,255,255,0.38)] active:scale-[0.985] disabled:opacity-60 transition-all duration-150 cursor-pointer"
-                    >
-                      <Fingerprint className="h-3.5 w-3.5" />
-                      <span>
-                        {busy ? tr(locale, 'Waiting for Authenticator...') : tr(locale, 'Authenticate with Passkey')}
-                      </span>
-                      <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
-                    </button>
+                <form onSubmit={handlePasswordLogin} className="mt-4 space-y-3">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {tr(locale, 'Username or email')}
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      value={identifier}
+                      onChange={(e) => setIdentifier(e.target.value)}
+                      placeholder={tr(locale, 'Enter your username or email')}
+                      className="w-full h-9.5 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                    />
                   </div>
-                )}
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      {tr(locale, 'Password')}
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full h-9.5 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md ps-3 pe-10 text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? tr(locale, 'Hide password') : tr(locale, 'Show password')}
+                        className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {error && (
+                    <p className="rounded-xl bg-rose-500/12 dark:bg-rose-950/60 backdrop-blur-md border border-rose-300/70 dark:border-rose-800/70 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+                      {error}
+                    </p>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/25 px-4 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_var(--brand-primary),inset_0_1px_0_rgba(255,255,255,0.38)] active:scale-[0.985] disabled:opacity-60 transition-all duration-150 cursor-pointer"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    <span>{busy ? tr(locale, 'Verifying...') : translate(locale, 'sign_in')}</span>
+                    <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
+                  </button>
+                </form>
 
                 {!bootstrapped && (
                   <div className="mt-3.5 pt-3.5 border-t border-slate-900/10 dark:border-white/[0.10]">

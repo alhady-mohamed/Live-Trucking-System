@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { startRegistration } from '@simplewebauthn/browser';
 import {
   AlertCircle,
   Building2,
@@ -12,7 +11,6 @@ import {
   Download,
   Eye,
   EyeOff,
-  Fingerprint,
   Globe,
   KeyRound,
   Layers,
@@ -258,17 +256,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   );
   const [autoDailyBackups, setAutoDailyBackups] = useState(settings.autoDailyBackups);
 
-  // Personal Profile & Passkey state
+  // Personal Profile state
   const [fullName, setFullName] = useState(user.fullName);
   const [phone, setPhone] = useState(user.phone);
   const [newPassword, setNewPassword] = useState('');
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [copiedNewPassword, setCopiedNewPassword] = useState(false);
-  const [passkeyLabel, setPasskeyLabel] = useState('Workstation Touch ID / Security Key');
 
   const [showCompanyModal, setShowCompanyModal] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
-  const [showPasskeyModal, setShowPasskeyModal] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState>(null);
@@ -416,39 +412,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setFeedback({
         tone: 'error',
         text: err instanceof Error ? err.message : tr('Unable to update profile.'),
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleEnrollPasskey = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const options = await apiRequest<Parameters<typeof startRegistration>[0]['optionsJSON']>(
-        '/api/auth/passkey/register-options',
-        { method: 'POST' }
-      );
-      const attResp = await startRegistration({ optionsJSON: options });
-      const res = await apiRequest<{ verified: boolean; user: PublicSystemUser }>(
-        '/api/auth/passkey/register-verify',
-        {
-          method: 'POST',
-          body: JSON.stringify({ response: attResp, label: passkeyLabel }),
-        }
-      );
-      onUserUpdated(res.user);
-      setShowPasskeyModal(false);
-      setFeedback({ tone: 'success', text: tr('Biometric WebAuthn Passkey enrolled and verified.') });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        text:
-          err instanceof Error
-            ? err.message
-            : tr('Passkey enrollment cancelled or unsupported on this browser.'),
       });
     } finally {
       setBusy(false);
@@ -657,15 +620,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <PageTabBar
         icon={Settings}
         title={tr('Platform Settings & Cloud Backups')}
-        subtitle={tr('Configure organization identity, appearance, corridor workflow rules, WebAuthn passkeys, and encrypted backups.')}
+        subtitle={tr('Configure organization identity, appearance, corridor workflow rules, profile security, and encrypted backups.')}
         tabs={[
           { id: 'company', label: tr('Company & Workflow'), icon: Building2 },
           { id: 'appearance', label: tr('Appearance'), icon: Palette },
           {
             id: 'profile',
-            label: tr('Profile & Passkeys'),
+            label: tr('My Profile'),
             icon: UserCheck,
-            count: user.passkeyCount,
           },
           {
             id: 'cloud_backups',
@@ -1455,55 +1417,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </dl>
             </div>
           </section>
-
-          <div className="border-t border-slate-200/80 dark:border-slate-800/80" />
-
-          {/* Section B: Biometric Passkeys (WebAuthn) */}
-          <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
-            <div className="xl:col-span-4 space-y-1.5">
-              <div className="flex items-center gap-2">
-                <Fingerprint className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {tr('Biometric Passkeys (WebAuthn)')}
-                </h3>
-              </div>
-              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {tr('Hardware-backed passwordless sign-in using Touch ID, Face ID, Windows Hello, or FIDO2 USB security keys.')}
-              </p>
-            </div>
-
-            <div className="xl:col-span-8 rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] p-5 shadow-2xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1 min-w-0">
-                  <div className="flex items-center gap-2.5">
-                    <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                      {tr('Registered Security Keys')}
-                    </span>
-                    <span className="font-mono text-xs font-semibold tabular-nums text-[#0F4C81] dark:text-sky-400">
-                      {tr('{0} enrolled', user.passkeyCount)}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {tr('Enroll a biometric authenticator on this device for instant one-tap sign-in as')}{' '}
-                    <span dir="ltr" className="font-mono text-slate-700 dark:text-slate-300">
-                      @{user.username}
-                    </span>
-                    .
-                  </p>
-                </div>
-
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => setShowPasskeyModal(true)}
-                  className="h-9 inline-flex items-center justify-center gap-2 rounded-lg border border-[#0F4C81] dark:border-sky-500 px-4 text-xs font-semibold text-[#0F4C81] dark:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  <Fingerprint className="h-3.5 w-3.5" />
-                  <span>{tr('Enroll Biometric Passkey')}</span>
-                </button>
-              </div>
-            </div>
-          </section>
         </div>
       )}
 
@@ -2133,52 +2046,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             >
               <Save className="h-3.5 w-3.5" />
               <span>{busy ? tr('Updating...') : tr('Update My Profile')}</span>
-            </button>
-          </div>
-        </form>
-      </FormModal>
-
-      {/* POPUP MODAL 3: ENROLL BIOMETRIC PASSKEY */}
-      <FormModal
-        open={showPasskeyModal}
-        onClose={() => setShowPasskeyModal(false)}
-        title={tr('Enroll Biometric Passkey (WebAuthn)')}
-        subtitle={tr(
-          'Register Touch ID, Face ID, Windows Hello, or FIDO2 security key for @{0}.',
-          user.username
-        )}
-        icon={<Fingerprint className="h-4 w-4" />}
-        size="sm"
-      >
-        <form onSubmit={handleEnrollPasskey} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {tr('Passkey Device Label')}
-            </label>
-            <input
-              type="text"
-              required
-              value={passkeyLabel}
-              onChange={(e) => setPasskeyLabel(e.target.value)}
-              placeholder={tr('e.g. MacBook Touch ID / YubiKey')}
-              className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
-            />
-          </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setShowPasskeyModal(false)}
-              className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              {tr('Cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-4 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 cursor-pointer"
-            >
-              <Fingerprint className="h-3.5 w-3.5" />
-              <span>{busy ? tr('Waiting for Biometric...') : tr('Start Passkey Registration')}</span>
             </button>
           </div>
         </form>

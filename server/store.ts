@@ -195,7 +195,6 @@ function createInitialDatabase(): LogisticsDatabase {
       terminal: 'Muqdisho Port HQ',
       region: 'Banaadir',
       passwordHash: '', // Claimed via first-run bootstrap-admin or ADMIN_PASSCODE
-      passkeys: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -211,7 +210,6 @@ function createInitialDatabase(): LogisticsDatabase {
       terminal: 'Berbera Corridor Hub',
       region: 'Saaxil',
       passwordHash: '',
-      passkeys: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -227,7 +225,6 @@ function createInitialDatabase(): LogisticsDatabase {
       terminal: 'Muqdisho Dispatch Center',
       region: 'Banaadir',
       passwordHash: '',
-      passkeys: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -243,7 +240,6 @@ function createInitialDatabase(): LogisticsDatabase {
       terminal: 'Boosaaso Depot',
       region: 'Bari',
       passwordHash: '',
-      passkeys: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -260,7 +256,6 @@ function createInitialDatabase(): LogisticsDatabase {
       terminal: 'Berbera Gate 2',
       region: 'Saaxil',
       passwordHash: '',
-      passkeys: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -276,7 +271,6 @@ function createInitialDatabase(): LogisticsDatabase {
       terminal: 'Bakaara Trade Hub',
       region: 'Banaadir',
       passwordHash: '',
-      passkeys: [],
       createdAt: nowIso,
       updatedAt: nowIso,
     },
@@ -932,10 +926,7 @@ export function saveDb(db: LogisticsDatabase): void {
 
 export function toPublicUser(user: SystemUser): PublicSystemUser {
   const { passwordHash: _ignored, ...rest } = user;
-  return {
-    ...rest,
-    passkeyCount: user.passkeys?.length ?? 0,
-  };
+  return rest;
 }
 
 export function appendAuditLog(

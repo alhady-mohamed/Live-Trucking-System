@@ -3,12 +3,6 @@ import crypto from 'crypto';
 import http from 'http';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import path from 'path';
-import {
-  generateAuthenticationOptions,
-  generateRegistrationOptions,
-  verifyAuthenticationResponse,
-  verifyRegistrationResponse,
-} from '@simplewebauthn/server';
 import type {
   AlertNotification,
   AlertRule,
@@ -39,10 +33,8 @@ import {
   VEHICLE_TYPES,
 } from './src/lib/somaliaCorridors.ts';
 import {
-  consumeWebAuthnChallenge,
   hashPassword,
   isBackupEncryptionConfigured,
-  saveWebAuthnChallenge,
   signSessionToken,
   timingSafeStringEqual,
   validateOutboundWebhookUrl,
@@ -183,17 +175,6 @@ function sanitizeAvatarUrl(raw: unknown): string | undefined {
     trimmed.startsWith('data:image/webp;base64,');
   if (!allowedPrefix || trimmed.length > 600_000) return undefined;
   return trimmed;
-}
-
-function getRpConfig(req: Request): { rpID: string; expectedOrigin: string } {
-  const hostHeader = (req.headers['x-forwarded-host'] || req.headers.host || 'localhost:3000').toString().split(',')[0].trim();
-  const protoHeader = (req.headers['x-forwarded-proto'] || req.protocol || 'http').toString().split(',')[0].trim();
-  const hostname = hostHeader.split(':')[0];
-  const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin : `${protoHeader}://${hostHeader}`;
-  return {
-    rpID: process.env.RP_ID?.trim() || hostname,
-    expectedOrigin: process.env.RP_ORIGIN?.trim() || originHeader,
-  };
 }
 
 function isAdminBootstrapped(db: ReturnType<typeof loadDb>): boolean {
@@ -542,196 +523,6 @@ app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
     settings: db.settings,
     backupEncryptionEnabled: isBackupEncryptionConfigured(),
   });
-});
-
-// WebAuthn Passkey Registration (Authenticated user)
-app.post('/api/auth/passkey/register-options', requireAuth, async (req: AuthedRequest, res) => {
-  try {
-    const { user } = req.auth!;
-    const { rpID } = getRpConfig(req);
-    const options = await generateRegistrationOptions({
-      rpName: 'Sahan Xamuul',
-      rpID,
-      userName: user.username,
-      userDisplayName: user.fullName,
-      userID: new Uint8Array(Buffer.from(user.id, 'utf8')),
-      attestationType: 'none',
-      excludeCredentials: (user.passkeys || []).map((pk) => ({ id: pk.id })),
-      authenticatorSelection: {
-        residentKey: 'preferred',
-        userVerification: 'preferred',
-      },
-    });
-    saveWebAuthnChallenge(`reg:${user.id}`, options.challenge, user.id);
-    res.json(options);
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Unable to start passkey enrollment.' });
-  }
-});
-
-app.post('/api/auth/passkey/register-verify', requireAuth, async (req: AuthedRequest, res) => {
-  try {
-    const db = loadDb();
-    const { user, actualRole } = req.auth!;
-    const stored = consumeWebAuthnChallenge(`reg:${user.id}`);
-    if (!stored) {
-      res.status(400).json({ error: 'Passkey registration challenge expired. Please try again.' });
-      return;
-    }
-    const { response: attResp, label } = req.body as { response: unknown; label?: string };
-    const { rpID, expectedOrigin } = getRpConfig(req);
-    const verification = await verifyRegistrationResponse({
-      response: attResp as Parameters<typeof verifyRegistrationResponse>[0]['response'],
-      expectedChallenge: stored.challenge,
-      expectedOrigin,
-      expectedRPID: rpID,
-    });
-    if (!verification.verified || !verification.registrationInfo) {
-      res.status(400).json({ error: 'Passkey verification failed.' });
-      return;
-    }
-    const { credential, credentialDeviceType, credentialBackedUp } = verification.registrationInfo;
-    const dbUser = db.users.find((u) => u.id === user.id)!;
-    dbUser.passkeys = dbUser.passkeys || [];
-    dbUser.passkeys.push({
-      id: credential.id,
-      publicKey: Buffer.from(credential.publicKey).toString('base64url'),
-      counter: credential.counter,
-      deviceType: credentialDeviceType,
-      backedUp: credentialBackedUp,
-      transports: credential.transports,
-      label: label?.trim() || 'Biometric Security Key',
-      createdAt: new Date().toISOString(),
-    });
-    appendAuditLog(db, {
-      actionType: 'UPDATE',
-      status: 'Success',
-      actorId: dbUser.id,
-      actorName: dbUser.fullName,
-      actorRole: actualRole.name,
-      resource: 'auth/passkey',
-      summary: `Enrolled new WebAuthn passkey for @${dbUser.username}.`,
-      ipAddress: getClientIp(req),
-      deviceInfo: getDeviceInfo(req),
-    });
-    saveDb(db);
-    res.json({ verified: true, user: toPublicUser(dbUser) });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Passkey registration failed.' });
-  }
-});
-
-// WebAuthn Passkey Login
-app.post('/api/auth/passkey/login-options', async (req, res) => {
-  try {
-    const db = loadDb();
-    const { identifier } = req.body as { identifier?: string };
-    const cleanId = (identifier || '').trim().replace(/^@/, '').toLowerCase();
-    const user = cleanId
-      ? db.users.find((u) => u.username.toLowerCase() === cleanId || u.email.toLowerCase() === cleanId)
-      : undefined;
-    if (cleanId && (!user || !user.passkeys?.length)) {
-      res.status(404).json({ error: 'No enrolled passkeys found for that account.' });
-      return;
-    }
-    const { rpID } = getRpConfig(req);
-    const allowCredentials = user
-      ? user.passkeys.map((pk) => ({ id: pk.id }))
-      : db.users.flatMap((u) => (u.passkeys || []).map((pk) => ({ id: pk.id })));
-    if (allowCredentials.length === 0) {
-      res.status(404).json({ error: 'No biometric passkeys have been enrolled yet. Sign in with password first and enroll a passkey in Settings.' });
-      return;
-    }
-    const options = await generateAuthenticationOptions({
-      rpID,
-      allowCredentials,
-      userVerification: 'preferred',
-    });
-    const challengeKey = `auth:${options.challenge}`;
-    saveWebAuthnChallenge(challengeKey, options.challenge, user?.id);
-    res.json({ options, challengeKey });
-  } catch (err) {
-    res.status(500).json({ error: err instanceof Error ? err.message : 'Failed to generate passkey options.' });
-  }
-});
-
-app.post('/api/auth/passkey/login-verify', async (req, res) => {
-  try {
-    const db = loadDb();
-    const { challengeKey, response: authResp } = req.body as {
-      challengeKey?: string;
-      response?: { id?: string };
-    };
-    if (!challengeKey || !authResp?.id) {
-      res.status(400).json({ error: 'Missing passkey assertion payload.' });
-      return;
-    }
-    const stored = consumeWebAuthnChallenge(challengeKey);
-    if (!stored) {
-      res.status(400).json({ error: 'Passkey challenge expired.' });
-      return;
-    }
-    let matchedUser: SystemUser | undefined;
-    let matchedKey: SystemUser['passkeys'][number] | undefined;
-    for (const u of db.users) {
-      const pk = (u.passkeys || []).find((k) => k.id === authResp.id);
-      if (pk) {
-        matchedUser = u;
-        matchedKey = pk;
-        break;
-      }
-    }
-    if (!matchedUser || !matchedKey || matchedUser.status !== 'Active') {
-      res.status(401).json({ error: 'Passkey not recognized or account inactive.' });
-      return;
-    }
-    const { rpID, expectedOrigin } = getRpConfig(req);
-    const verification = await verifyAuthenticationResponse({
-      response: authResp as Parameters<typeof verifyAuthenticationResponse>[0]['response'],
-      expectedChallenge: stored.challenge,
-      expectedOrigin,
-      expectedRPID: rpID,
-      credential: {
-        id: matchedKey.id,
-        publicKey: new Uint8Array(Buffer.from(matchedKey.publicKey, 'base64url')),
-        counter: matchedKey.counter,
-      },
-    });
-    if (!verification.verified) {
-      res.status(401).json({ error: 'Passkey verification failed.' });
-      return;
-    }
-    matchedKey.counter = verification.authenticationInfo.newCounter;
-    matchedUser.lastLoginAt = new Date().toISOString();
-    const role = db.roles.find((r) => r.id === matchedUser!.roleId) ?? db.roles[0];
-    appendAuditLog(db, {
-      actionType: 'LOGIN',
-      status: 'Success',
-      actorId: matchedUser.id,
-      actorName: matchedUser.fullName,
-      actorRole: role.name,
-      resource: 'auth/passkey-login',
-      summary: `Biometric passkey login succeeded for @${matchedUser.username}.`,
-      ipAddress: getClientIp(req),
-      deviceInfo: getDeviceInfo(req),
-    });
-    saveDb(db);
-
-    const token = signSessionToken({
-      uid: matchedUser.id,
-      username: matchedUser.username,
-      roleId: matchedUser.roleId,
-    });
-    res.json({
-      token,
-      user: toPublicUser(matchedUser),
-      role,
-      roles: db.roles,
-      settings: db.settings,
-    });
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'Passkey authentication error.' });
-  }
 });
 
 // ============================================================================
@@ -2093,7 +1884,6 @@ app.post('/api/management/users', requirePermission('management', 'users', 'writ
     region: body.region?.trim() || '',
     avatarUrl: sanitizeAvatarUrl(body.avatarUrl),
     passwordHash: body.password && body.password.length >= 6 ? hashPassword(body.password) : '',
-    passkeys: [],
     createdAt: nowIso,
     updatedAt: nowIso,
   };

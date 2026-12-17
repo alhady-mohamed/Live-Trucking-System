@@ -92,7 +92,7 @@ export const RBAC_PAGES: RbacPageDefinition[] = [
     label: 'System Settings',
     tabs: [
       { id: 'general', label: 'Company & Workflow' },
-      { id: 'security', label: 'Profile & Passkeys' },
+      { id: 'security', label: 'My Profile' },
       { id: 'backups', label: 'Backups & Recovery' },
     ],
   },
