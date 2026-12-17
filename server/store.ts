@@ -32,9 +32,15 @@ import {
 } from './security.ts';
 import { scheduleFirestoreSync } from './firestoreAdmin.ts';
 
-const DATA_DIR = path.resolve(process.cwd(), '.data');
+const DATA_DIR = process.env.VERCEL
+  ? path.join('/tmp', 'sahan-xamuul-data')
+  : path.resolve(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'logistics-db.json');
 const BACKUPS_DIR = path.join(DATA_DIR, 'backups');
+
+export function hasLocalDbFile(): boolean {
+  return fs.existsSync(DB_FILE);
+}
 
 function ensureDirs(): void {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -901,13 +907,12 @@ export function loadDb(): LogisticsDatabase {
     }
   }
   cachedDb = createInitialDatabase();
-  saveDb(cachedDb);
+  saveDbLocalOnly(cachedDb);
   return cachedDb;
 }
 
-export function saveDb(db: LogisticsDatabase): void {
+export function saveDbLocalOnly(db: LogisticsDatabase): void {
   ensureDirs();
-  db.meta.lastUpdatedAt = new Date().toISOString();
   cachedDb = db;
   const tmpFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
@@ -917,6 +922,11 @@ export function saveDb(db: LogisticsDatabase): void {
   } catch {
     // ignore stat error
   }
+}
+
+export function saveDb(db: LogisticsDatabase): void {
+  db.meta.lastUpdatedAt = new Date().toISOString();
+  saveDbLocalOnly(db);
   scheduleFirestoreSync(db);
 }
 

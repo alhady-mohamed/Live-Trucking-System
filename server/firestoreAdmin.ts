@@ -1,9 +1,25 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { getApp, getApps, initializeApp } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp, type Credential } from 'firebase-admin/app';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
-import type { LogisticsDatabase } from '../src/types/logistics.ts';
+import type {
+  AlertNotification,
+  AlertRule,
+  AuditLogEntry,
+  BackupSnapshotMeta,
+  CustomerCompany,
+  EpodSubmission,
+  FleetVehicle,
+  HistoryActionEntry,
+  InventoryItem,
+  LoadRequest,
+  LogisticsDatabase,
+  RolePreset,
+  Shipment,
+  SystemUser,
+} from '../src/types/logistics.ts';
+import { hashPassword } from './security.ts';
 
 interface FirebaseAppletConfig {
   projectId?: string;
@@ -90,31 +106,97 @@ function emptyCounts(): FirestoreCollectionCounts {
 let cachedConfig: { projectId: string; databaseId: string; configured: boolean } | null = null;
 let cachedFirestore: Firestore | null = null;
 
+interface ServiceAccountJson {
+  project_id?: string;
+  client_email?: string;
+  private_key?: string;
+}
+
+function parseServiceAccountFromEnv(): ServiceAccountJson | null {
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    try {
+      const jsonText = rawJson.startsWith('{')
+        ? rawJson
+        : Buffer.from(rawJson, 'base64').toString('utf8');
+      const parsed = JSON.parse(jsonText) as ServiceAccountJson;
+      if (parsed.client_email && parsed.private_key) {
+        return {
+          project_id: parsed.project_id,
+          client_email: parsed.client_email,
+          private_key: parsed.private_key.replace(/\\n/g, '\n'),
+        };
+      }
+    } catch {
+      // Malformed FIREBASE_SERVICE_ACCOUNT_JSON; fall through to discrete vars / ADC
+    }
+  }
+
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL?.trim();
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY?.trim();
+  if (clientEmail && privateKey) {
+    return {
+      project_id: process.env.FIREBASE_PROJECT_ID?.trim(),
+      client_email: clientEmail,
+      private_key: privateKey.replace(/\\n/g, '\n'),
+    };
+  }
+  return null;
+}
+
+function resolveAdminCredential(projectId: string): Credential | null {
+  const sa = parseServiceAccountFromEnv();
+  if (!sa || !sa.client_email || !sa.private_key) return null;
+  return cert({
+    projectId: sa.project_id || projectId,
+    clientEmail: sa.client_email,
+    privateKey: sa.private_key,
+  });
+}
+
 function loadFirebaseConfig(): { projectId: string; databaseId: string; configured: boolean } {
   if (cachedConfig) return cachedConfig;
-  const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-  if (!fs.existsSync(configPath)) {
-    cachedConfig = { projectId: '', databaseId: '(default)', configured: false };
-    return cachedConfig;
+
+  let fileConfig: FirebaseAppletConfig = {};
+  const candidatePaths = [
+    path.resolve(process.cwd(), 'firebase-applet-config.json'),
+    path.resolve(import.meta.dirname, '..', 'firebase-applet-config.json'),
+  ];
+  for (const configPath of candidatePaths) {
+    if (fs.existsSync(configPath)) {
+      try {
+        fileConfig = JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseAppletConfig;
+        break;
+      } catch {
+        // try next candidate
+      }
+    }
   }
-  try {
-    const parsed = JSON.parse(fs.readFileSync(configPath, 'utf8')) as FirebaseAppletConfig;
-    const projectId = (parsed.projectId || '').trim();
-    const databaseId = (parsed.firestoreDatabaseId || '(default)').trim();
-    const isPlaceholder =
-      !projectId ||
-      projectId === 'remixed-project-id' ||
-      databaseId === 'remixed-firestore-database-id';
-    cachedConfig = {
-      projectId,
-      databaseId: databaseId || '(default)',
-      configured: !isPlaceholder,
-    };
-    return cachedConfig;
-  } catch {
-    cachedConfig = { projectId: '', databaseId: '(default)', configured: false };
-    return cachedConfig;
-  }
+
+  const sa = parseServiceAccountFromEnv();
+  const projectId = (
+    process.env.FIREBASE_PROJECT_ID ||
+    fileConfig.projectId ||
+    sa?.project_id ||
+    ''
+  ).trim();
+  const databaseId = (
+    process.env.FIREBASE_DATABASE_ID ||
+    fileConfig.firestoreDatabaseId ||
+    '(default)'
+  ).trim();
+
+  const isPlaceholder =
+    !projectId ||
+    projectId === 'remixed-project-id' ||
+    databaseId === 'remixed-firestore-database-id';
+
+  cachedConfig = {
+    projectId,
+    databaseId: databaseId || '(default)',
+    configured: !isPlaceholder,
+  };
+  return cachedConfig;
 }
 
 function getAdminFirestore(): Firestore | null {
@@ -122,7 +204,12 @@ function getAdminFirestore(): Firestore | null {
   const cfg = loadFirebaseConfig();
   if (!cfg.configured) return null;
 
-  const app = getApps().length ? getApp() : initializeApp({ projectId: cfg.projectId });
+  const credential = resolveAdminCredential(cfg.projectId);
+  const app = getApps().length
+    ? getApp()
+    : initializeApp(
+        credential ? { credential, projectId: cfg.projectId } : { projectId: cfg.projectId }
+      );
   const db =
     cfg.databaseId && cfg.databaseId !== '(default)'
       ? getFirestore(app, cfg.databaseId)
@@ -152,14 +239,25 @@ function classifyFirestoreError(err: unknown): { permissionDenied: boolean; mess
       ? (err as { code?: unknown }).code
       : undefined;
   const lower = raw.toLowerCase();
+  const isAdcMissing =
+    lower.includes('could not load the default credentials') ||
+    lower.includes('unable to detect a project id');
   const isPerm =
     code === 7 ||
     code === 'permission-denied' ||
     lower.includes('permission_denied') ||
     lower.includes('permission denied') ||
     lower.includes('missing or insufficient permissions') ||
-    lower.includes('could not load the default credentials') ||
+    isAdcMissing ||
     lower.includes('unauthenticated');
+
+  if (isAdcMissing && process.env.VERCEL) {
+    return {
+      permissionDenied: true,
+      message:
+        'Missing Firebase Admin credentials on Vercel. Add FIREBASE_SERVICE_ACCOUNT_JSON in Vercel Project Settings -> Environment Variables and redeploy.',
+    };
+  }
 
   if (isPerm) {
     const cfg = loadFirebaseConfig();
@@ -467,7 +565,9 @@ function buildCollectionsPayload(
       },
     })),
 
-    // Public-safe user directory only — NEVER store passwordHash, passkeys, or base64 avatars
+    // User directory with salted scrypt passwordHash (never plaintext) + passkey count.
+    // Note: `passwordReset` is managed as a one-time recovery field in Firestore Console and is
+    // intentionally omitted here so background merge writes never overwrite a pending Console reset.
     users: db.users.map((u) => ({
       id: sanitizeDocId(u.id),
       data: {
@@ -479,9 +579,11 @@ function buildCollectionsPayload(
         roleId: u.roleId,
         roleName: u.roleName,
         status: u.status,
-        terminal: u.terminal,
-        region: u.region,
+        terminal: u.terminal ?? null,
+        region: u.region ?? null,
         linkedDriverId: u.linkedDriverId ?? null,
+        passwordHash: u.passwordHash || '',
+        hasPassword: Boolean(u.passwordHash),
         passkeyCount: u.passkeys?.length ?? 0,
         lastLoginAt: u.lastLoginAt ?? null,
         createdAt: u.createdAt,
@@ -676,6 +778,112 @@ export async function getFirestoreCloudStatus(
   }
 }
 
+export async function syncUserCredentialsFromFirestore(
+  db: LogisticsDatabase
+): Promise<{ updated: boolean; resetUsernames: string[] }> {
+  const firestore = getAdminFirestore();
+  if (!firestore) {
+    return { updated: false, resetUsernames: [] };
+  }
+
+  let updated = false;
+  const resetUsernames: string[] = [];
+
+  try {
+    const snap = await firestore.collection('users').get();
+    const nowIso = new Date().toISOString();
+    const validStatuses = new Set(['Active', 'Locked', 'Disabled']);
+
+    for (const docSnap of snap.docs) {
+      const data = docSnap.data() as Record<string, unknown>;
+      const docId = typeof data.id === 'string' && data.id ? data.id : docSnap.id;
+      const localUser = db.users.find((u) => sanitizeDocId(u.id) === docSnap.id || u.id === docId);
+      if (!localUser) continue;
+
+      const remoteUpdatedMs = docSnap.updateTime ? docSnap.updateTime.toMillis() : 0;
+      const localUpdatedMs = Date.parse(localUser.updatedAt || '') || 0;
+      const remoteIsNewer = remoteUpdatedMs > localUpdatedMs + 2000;
+
+      // 1) Consume one-time `passwordReset` entered in Firebase Console -> hash immediately with scrypt & wipe plaintext
+      const pendingReset =
+        typeof data.passwordReset === 'string' ? data.passwordReset.trim() : '';
+      if (pendingReset.length > 0) {
+        const nextHash = hashPassword(pendingReset);
+        localUser.passwordHash = nextHash;
+        localUser.updatedAt = nowIso;
+        if (localUser.roleId === 'role-super-admin') {
+          db.meta.bootstrapped = true;
+        }
+        updated = true;
+        resetUsernames.push(localUser.username);
+
+        await docSnap.ref.set(
+          {
+            passwordHash: nextHash,
+            hasPassword: true,
+            passwordReset: '',
+            updatedAt: nowIso,
+            _syncedAt: nowIso,
+          },
+          { merge: true }
+        );
+        docFingerprints.delete(`users/${docSnap.id}`);
+      } else if (!('passwordReset' in data)) {
+        // Initialize empty passwordReset field once so it is visible for recovery in Firebase Console
+        await docSnap.ref.set({ passwordReset: '' }, { merge: true });
+      }
+
+      // 2) If admin edited username, email, status, or pasted a scrypt hash directly in Firebase Console
+      if (remoteIsNewer) {
+        if (typeof data.username === 'string') {
+          const cleanUsername = data.username.trim().replace(/^@/, '').toLowerCase();
+          if (
+            cleanUsername &&
+            cleanUsername !== localUser.username.toLowerCase() &&
+            !db.users.some((other) => other.id !== localUser.id && other.username.toLowerCase() === cleanUsername)
+          ) {
+            localUser.username = cleanUsername;
+            localUser.updatedAt = nowIso;
+            updated = true;
+          }
+        }
+        if (typeof data.email === 'string') {
+          const cleanEmail = data.email.trim().toLowerCase();
+          if (cleanEmail && cleanEmail.includes('@') && cleanEmail !== localUser.email.toLowerCase()) {
+            localUser.email = cleanEmail;
+            localUser.updatedAt = nowIso;
+            updated = true;
+          }
+        }
+        if (
+          typeof data.status === 'string' &&
+          validStatuses.has(data.status) &&
+          data.status !== localUser.status
+        ) {
+          localUser.status = data.status as typeof localUser.status;
+          localUser.updatedAt = nowIso;
+          updated = true;
+        }
+        if (
+          pendingReset.length === 0 &&
+          typeof data.passwordHash === 'string' &&
+          data.passwordHash.startsWith('scrypt$') &&
+          data.passwordHash.length >= 64 &&
+          data.passwordHash !== localUser.passwordHash
+        ) {
+          localUser.passwordHash = data.passwordHash;
+          localUser.updatedAt = nowIso;
+          updated = true;
+        }
+      }
+    }
+  } catch {
+    // Non-blocking fallback to local datastore if Firestore is temporarily unreachable
+  }
+
+  return { updated, resetUsernames };
+}
+
 export async function syncDatabaseToFirestore(
   db: LogisticsDatabase,
   options?: { force?: boolean }
@@ -699,6 +907,9 @@ export async function syncDatabaseToFirestore(
         status,
       };
     }
+
+    // Reconcile any pending Console password resets or credential edits before mirroring users out
+    await syncUserCredentialsFromFirestore(db);
 
     const payloadByCollection = buildCollectionsPayload(db);
     const operations: Array<
@@ -815,11 +1026,487 @@ export async function syncDatabaseToFirestore(
   return inFlightSync;
 }
 
+export async function hydrateDatabaseFromFirestore(
+  db: LogisticsDatabase
+): Promise<boolean> {
+  const firestore = getAdminFirestore();
+  if (!firestore) return false;
+
+  try {
+    const [
+      usersSnap,
+      rolesSnap,
+      shipmentsSnap,
+      customersSnap,
+      loadRequestsSnap,
+      vehiclesSnap,
+      epodsSnap,
+      inventorySnap,
+      notificationsSnap,
+      alertRulesSnap,
+      historySnap,
+      auditSnap,
+      orgSnap,
+      backupsSnap,
+    ] = await Promise.all([
+      firestore.collection('users').get(),
+      firestore.collection('roles').get(),
+      firestore.collection('shipments').get(),
+      firestore.collection('customers').get(),
+      firestore.collection('loadRequests').get(),
+      firestore.collection('vehicles').get(),
+      firestore.collection('epods').get(),
+      firestore.collection('inventory').get(),
+      firestore.collection('notifications').get(),
+      firestore.collection('alertRules').get(),
+      firestore.collection('historyActions').get(),
+      firestore.collection('auditLogs').get(),
+      firestore.collection('organizations').doc('default').get(),
+      firestore.collection('backups').get(),
+    ]);
+
+    const hasRemoteData =
+      usersSnap.size > 0 ||
+      shipmentsSnap.size > 0 ||
+      rolesSnap.size > 0 ||
+      customersSnap.size > 0;
+    if (!hasRemoteData) {
+      syncState.connected = true;
+      syncState.permissionDenied = false;
+      syncState.error = null;
+      return false;
+    }
+
+    const nowIso = new Date().toISOString();
+
+    if (rolesSnap.size > 0) {
+      db.roles = rolesSnap.docs.map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        return {
+          id: (typeof d.id === 'string' && d.id) || doc.id,
+          name: String(d.name || doc.id),
+          description: String(d.description || ''),
+          locked: Boolean(d.locked),
+          permissions: (d.permissions as RolePreset['permissions']) || {},
+          createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+          updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : nowIso,
+        };
+      });
+    }
+
+    if (usersSnap.size > 0) {
+      const existingUsersById = new Map(db.users.map((u) => [u.id, u]));
+      db.users = usersSnap.docs.map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        const id = (typeof d.id === 'string' && d.id) || doc.id;
+        const local = existingUsersById.get(id);
+        return {
+          id,
+          username: String(d.username || local?.username || id),
+          email: String(d.email || local?.email || ''),
+          fullName: String(d.fullName || local?.fullName || id),
+          phone: String(d.phone || local?.phone || ''),
+          roleId: String(d.roleId || local?.roleId || 'role-customer'),
+          roleName: String(d.roleName || local?.roleName || 'Customer / Shipper'),
+          status: (d.status === 'Locked' || d.status === 'Disabled' ? d.status : 'Active') as SystemUser['status'],
+          terminal: typeof d.terminal === 'string' ? d.terminal : undefined,
+          region: typeof d.region === 'string' ? d.region : undefined,
+          avatarUrl: local?.avatarUrl,
+          linkedDriverId: typeof d.linkedDriverId === 'string' ? d.linkedDriverId : undefined,
+          passwordHash: typeof d.passwordHash === 'string' ? d.passwordHash : local?.passwordHash || '',
+          passkeys: local?.passkeys ?? [],
+          lastLoginAt: typeof d.lastLoginAt === 'string' ? d.lastLoginAt : undefined,
+          createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+          updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : nowIso,
+        };
+      });
+    }
+
+    if (customersSnap.size > 0) {
+      db.customers = customersSnap.docs.map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        return {
+          id: (typeof d.id === 'string' && d.id) || doc.id,
+          companyName: String(d.companyName || ''),
+          registrationCode: String(d.registrationCode || ''),
+          contactName: String(d.contactName || ''),
+          email: String(d.email || ''),
+          phone: String(d.phone || ''),
+          city: String(d.city || ''),
+          industry: String(d.industry || ''),
+          verified: Boolean(d.verified),
+          totalLoads: Number(d.totalLoads || 0),
+          createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+        } as CustomerCompany;
+      });
+    }
+
+    if (vehiclesSnap.size > 0) {
+      db.vehicles = vehiclesSnap.docs.map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        return {
+          id: (typeof d.id === 'string' && d.id) || doc.id,
+          plateNumber: String(d.plateNumber || ''),
+          trailerNumber: typeof d.trailerNumber === 'string' ? d.trailerNumber : undefined,
+          vehicleType: String(d.vehicleType || 'Xamuul Weyn 20T') as FleetVehicle['vehicleType'],
+          capacityKg: Number(d.capacityKg || 0),
+          driverName: String(d.driverName || ''),
+          driverPhone: String(d.driverPhone || ''),
+          carrierName: String(d.carrierName || ''),
+          homeHub: String(d.homeHub || ''),
+          currentHub: String(d.currentHub || ''),
+          availability: (d.availability || 'Available') as FleetVehicle['availability'],
+          activeShipmentId: typeof d.activeShipmentId === 'string' ? d.activeShipmentId : undefined,
+          gpsDeviceId: typeof d.gpsDeviceId === 'string' ? d.gpsDeviceId : '',
+          lastServiceDate: typeof d.lastServiceDate === 'string' ? d.lastServiceDate : '',
+          createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+        };
+      });
+    }
+
+    if (shipmentsSnap.size > 0) {
+      const existingShipmentsById = new Map(db.shipments.map((s) => [s.id, s]));
+      db.shipments = shipmentsSnap.docs
+        .map((doc) => {
+          const d = doc.data() as Record<string, unknown>;
+          const id = (typeof d.id === 'string' && d.id) || doc.id;
+          const local = existingShipmentsById.get(id);
+          const currentCoords = (d.currentCoords as Shipment['currentCoords']) ||
+            local?.currentCoords || { lat: 2.0469, lng: 45.3182 };
+          const updatedAt = typeof d.updatedAt === 'string' ? d.updatedAt : nowIso;
+          const speedKmh = Number(d.speedKmh || 0);
+          const heading = Number(d.heading || 0);
+          return {
+            id,
+            trackingCode: String(d.trackingCode || id),
+            linkedLoadRequestId:
+              typeof d.linkedLoadRequestId === 'string' ? d.linkedLoadRequestId : local?.linkedLoadRequestId,
+            customerId: String(d.customerId || ''),
+            customerName: String(d.customerName || ''),
+            cargoTitle: String(d.cargoTitle || ''),
+            cargoWeightKg: Number(d.cargoWeightKg || 0),
+            packageCount: Number(d.packageCount || 0),
+            priority: (d.priority || 'Standard') as Shipment['priority'],
+            originCity: String(d.originCity || ''),
+            destinationCity: String(d.destinationCity || ''),
+            originCoords: (d.originCoords as Shipment['originCoords']) || currentCoords,
+            destinationCoords: (d.destinationCoords as Shipment['destinationCoords']) || currentCoords,
+            currentCoords,
+            heading,
+            speedKmh,
+            progressPct: Number(d.progressPct || 0),
+            distanceKm: Number(d.distanceKm || 0),
+            etaHours: Number(d.etaHours || 0),
+            etaIso: typeof d.etaIso === 'string' ? d.etaIso : nowIso,
+            status: (d.status || 'Pending') as Shipment['status'],
+            delayReason: typeof d.delayReason === 'string' ? d.delayReason : undefined,
+            vehicleId: String(d.vehicleId || ''),
+            vehiclePlate: String(d.vehiclePlate || ''),
+            vehicleType: String(d.vehicleType || 'Xamuul Weyn 20T') as Shipment['vehicleType'],
+            driverName: String(d.driverName || ''),
+            driverPhone: String(d.driverPhone || ''),
+            carrierName: String(d.carrierName || ''),
+            rateUsd: Number(d.rateUsd || 0),
+            epodId: local?.epodId,
+            epodVerified: Boolean(d.epodVerified),
+            milestones: Array.isArray(d.milestones)
+              ? (d.milestones as Shipment['milestones'])
+              : [],
+            telemetryHistory: local?.telemetryHistory?.length
+              ? local.telemetryHistory
+              : [
+                  {
+                    lat: currentCoords.lat,
+                    lng: currentCoords.lng,
+                    speedKmh,
+                    heading,
+                    timestamp: updatedAt,
+                  },
+                ],
+            createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+            updatedAt,
+          } as Shipment;
+        })
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    }
+
+    if (loadRequestsSnap.size > 0) {
+      db.loadRequests = loadRequestsSnap.docs
+        .map((doc) => {
+          const d = doc.data() as Record<string, unknown>;
+          return {
+            id: (typeof d.id === 'string' && d.id) || doc.id,
+            requestCode: String(d.requestCode || doc.id),
+            customerId: String(d.customerId || ''),
+            customerName: String(d.customerName || ''),
+            originCity: String(d.originCity || ''),
+            destinationCity: String(d.destinationCity || ''),
+            cargoTitle: String(d.cargoTitle || ''),
+            cargoDescription: String(d.cargoDescription || ''),
+            packageCount: Number(d.packageCount || 0),
+            weightKg: Number(d.weightKg || 0),
+            requiredVehicleType: String(
+              d.requiredVehicleType || 'Xamuul Weyn 20T'
+            ) as LoadRequest['requiredVehicleType'],
+            priority: (d.priority || 'Standard') as LoadRequest['priority'],
+            offeredRateUsd: Number(d.offeredRateUsd || 0),
+            pickupDate: String(d.pickupDate || ''),
+            status: (d.status || 'PendingReview') as LoadRequest['status'],
+            reviewNote: typeof d.reviewNote === 'string' ? d.reviewNote : undefined,
+            reviewedBy: typeof d.reviewedBy === 'string' ? d.reviewedBy : undefined,
+            linkedShipmentId:
+              typeof d.linkedShipmentId === 'string' ? d.linkedShipmentId : undefined,
+            linkedTrackingCode:
+              typeof d.linkedTrackingCode === 'string' ? d.linkedTrackingCode : undefined,
+            applications: Array.isArray(d.applications)
+              ? (d.applications as LoadRequest['applications'])
+              : [],
+            createdBy: String(d.createdBy || ''),
+            createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+            updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : nowIso,
+          } as LoadRequest;
+        })
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    }
+
+    if (epodsSnap.size > 0) {
+      const existingEpodsById = new Map(db.epods.map((e) => [e.id, e]));
+      db.epods = epodsSnap.docs
+        .map((doc) => {
+          const d = doc.data() as Record<string, unknown>;
+          const id = (typeof d.id === 'string' && d.id) || doc.id;
+          const local = existingEpodsById.get(id);
+          return {
+            id,
+            clientMutationId: String(d.clientMutationId || id),
+            shipmentId: String(d.shipmentId || ''),
+            trackingCode: String(d.trackingCode || ''),
+            recipientName: String(d.recipientName || ''),
+            recipientTitle: String(d.recipientTitle || ''),
+            deliveryNotes: String(d.deliveryNotes || ''),
+            signatureDataUrl: local?.signatureDataUrl || '',
+            gpsCoords: (d.gpsCoords as EpodSubmission['gpsCoords']) || local?.gpsCoords,
+            attachments: local?.attachments ?? [],
+            submittedBy: String(d.submittedBy || ''),
+            submittedAt: typeof d.submittedAt === 'string' ? d.submittedAt : nowIso,
+            verified: Boolean(d.verified),
+          } as EpodSubmission;
+        })
+        .sort((a, b) => Date.parse(b.submittedAt) - Date.parse(a.submittedAt));
+    }
+
+    if (inventorySnap.size > 0) {
+      db.inventory = inventorySnap.docs.map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        return {
+          id: (typeof d.id === 'string' && d.id) || doc.id,
+          sku: String(d.sku || ''),
+          name: String(d.name || ''),
+          category: String(d.category || ''),
+          hubCity: String(d.hubCity || ''),
+          warehouseZone: String(d.warehouseZone || ''),
+          unit: String(d.unit || 'units'),
+          quantityOnHand: Number(d.quantityOnHand || 0),
+          reservedQty: Number(d.reservedQty || 0),
+          reorderThreshold: Number(d.reorderThreshold || 0),
+          lastSyncedAt: typeof d.lastSyncedAt === 'string' ? d.lastSyncedAt : nowIso,
+          source: (d.source === 'wms_webhook' ? 'wms_webhook' : 'manual') as InventoryItem['source'],
+        };
+      });
+    }
+
+    if (notificationsSnap.size > 0) {
+      db.notifications = notificationsSnap.docs
+        .map((doc) => {
+          const d = doc.data() as Record<string, unknown>;
+          return {
+            id: (typeof d.id === 'string' && d.id) || doc.id,
+            category: (d.category || 'system') as AlertNotification['category'],
+            channel: (d.channel || 'email') as AlertNotification['channel'],
+            triggerEvent: (d.triggerEvent || 'Workflow') as AlertNotification['triggerEvent'],
+            title: String(d.title || ''),
+            message: String(d.message || ''),
+            read: Boolean(d.read),
+            shipmentId: typeof d.shipmentId === 'string' ? d.shipmentId : undefined,
+            loadRequestId: typeof d.loadRequestId === 'string' ? d.loadRequestId : undefined,
+            trackingCode: typeof d.trackingCode === 'string' ? d.trackingCode : undefined,
+            createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+          } as AlertNotification;
+        })
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    }
+
+    if (alertRulesSnap.size > 0) {
+      db.alertRules = alertRulesSnap.docs.map((doc) => {
+        const d = doc.data() as Record<string, unknown>;
+        return {
+          id: (typeof d.id === 'string' && d.id) || doc.id,
+          name: String(d.name || ''),
+          triggerEvent: (d.triggerEvent || 'Delayed') as AlertRule['triggerEvent'],
+          channels: Array.isArray(d.channels)
+            ? (d.channels as AlertRule['channels'])
+            : ['email'],
+          recipientTarget: String(d.recipientTarget || ''),
+          webhookUrl: typeof d.webhookUrl === 'string' ? d.webhookUrl : undefined,
+          enabled: Boolean(d.enabled),
+          lastTriggeredAt:
+            typeof d.lastTriggeredAt === 'string' ? d.lastTriggeredAt : undefined,
+          createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+        } as AlertRule;
+      });
+    }
+
+    if (historySnap.size > 0) {
+      db.historyActions = historySnap.docs
+        .map((doc) => {
+          const d = doc.data() as Record<string, unknown>;
+          return {
+            id: (typeof d.id === 'string' && d.id) || doc.id,
+            module: String(d.module || 'System'),
+            action: String(d.action || ''),
+            actorName: String(d.actorName || ''),
+            actorRole: String(d.actorRole || ''),
+            entityCode: typeof d.entityCode === 'string' ? d.entityCode : undefined,
+            summary: String(d.summary || ''),
+            timestamp: typeof d.timestamp === 'string' ? d.timestamp : nowIso,
+          } as HistoryActionEntry;
+        })
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    }
+
+    if (auditSnap.size > 0) {
+      db.auditLogs = auditSnap.docs
+        .map((doc) => {
+          const d = doc.data() as Record<string, unknown>;
+          return {
+            id: (typeof d.id === 'string' && d.id) || doc.id,
+            actionType: (d.actionType || 'SYSTEM') as AuditLogEntry['actionType'],
+            status: (d.status || 'Success') as AuditLogEntry['status'],
+            actorId: String(d.actorId || 'system'),
+            actorName: String(d.actorName || ''),
+            actorRole: String(d.actorRole || ''),
+            resource: String(d.resource || ''),
+            summary: String(d.summary || ''),
+            details: {},
+            ipAddress: String(d.ipAddress || '127.0.0.1'),
+            deviceInfo: String(d.deviceInfo || 'Web Client'),
+            timestamp: typeof d.timestamp === 'string' ? d.timestamp : nowIso,
+          } as AuditLogEntry;
+        })
+        .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+    }
+
+    if (orgSnap.exists) {
+      const d = orgSnap.data() as Record<string, unknown>;
+      db.settings = {
+        ...db.settings,
+        companyName: typeof d.companyName === 'string' ? d.companyName : db.settings.companyName,
+        hotlinePhone: typeof d.hotlinePhone === 'string' ? d.hotlinePhone : db.settings.hotlinePhone,
+        supportEmail: typeof d.supportEmail === 'string' ? d.supportEmail : db.settings.supportEmail,
+        headquartersCity:
+          typeof d.headquartersCity === 'string' ? d.headquartersCity : db.settings.headquartersCity,
+        defaultLocale:
+          d.defaultLocale === 'so' || d.defaultLocale === 'ar' || d.defaultLocale === 'en'
+            ? d.defaultLocale
+            : db.settings.defaultLocale,
+        currency:
+          d.currency === 'USD' || d.currency === 'SOS' ? d.currency : db.settings.currency,
+        requireAdminApprovalForLoads:
+          typeof d.requireAdminApprovalForLoads === 'boolean'
+            ? d.requireAdminApprovalForLoads
+            : db.settings.requireAdminApprovalForLoads,
+        onlyIdleVehiclesCanApply:
+          typeof d.onlyIdleVehiclesCanApply === 'boolean'
+            ? d.onlyIdleVehiclesCanApply
+            : db.settings.onlyIdleVehiclesCanApply,
+        autoDispatchShipmentOnAccept:
+          typeof d.autoDispatchShipmentOnAccept === 'boolean'
+            ? d.autoDispatchShipmentOnAccept
+            : db.settings.autoDispatchShipmentOnAccept,
+        autoDailyBackups:
+          typeof d.autoDailyBackups === 'boolean'
+            ? d.autoDailyBackups
+            : db.settings.autoDailyBackups,
+        updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : db.settings.updatedAt,
+      };
+    }
+
+    if (backupsSnap.size > 0) {
+      db.backups = backupsSnap.docs
+        .map((doc) => {
+          const d = doc.data() as Record<string, unknown>;
+          return {
+            id: (typeof d.id === 'string' && d.id) || doc.id,
+            fileName: String(d.fileName || `${doc.id}.json`),
+            createdAt: typeof d.createdAt === 'string' ? d.createdAt : nowIso,
+            createdBy: String(d.createdBy || 'System'),
+            trigger: (d.trigger === 'scheduled' ? 'scheduled' : 'manual') as BackupSnapshotMeta['trigger'],
+            sizeBytes: Number(d.sizeBytes || 0),
+            sha256: String(d.sha256 || ''),
+            encrypted: Boolean(d.encrypted),
+          };
+        })
+        .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+    }
+
+    // Reconcile any pending Console passwordReset immediately on hydration
+    await syncUserCredentialsFromFirestore(db);
+
+    if (db.users.some((u) => u.roleId === 'role-super-admin' && Boolean(u.passwordHash))) {
+      db.meta.bootstrapped = true;
+    }
+
+    // Seed diff-tracking caches so unchanged hydrated docs are not redundantly re-written
+    const hydratedPayload = buildCollectionsPayload(db);
+    docFingerprints.clear();
+    syncedDocIdsByCollection.clear();
+    for (const colName of ALL_FIRESTORE_COLLECTIONS) {
+      const ids = new Set<string>();
+      for (const item of hydratedPayload[colName]) {
+        ids.add(item.id);
+        docFingerprints.set(`${colName}/${item.id}`, fingerprint(item.data));
+      }
+      syncedDocIdsByCollection.set(colName, ids);
+    }
+
+    syncState.connected = true;
+    syncState.permissionDenied = false;
+    syncState.error = null;
+    return true;
+  } catch (err) {
+    const classified = classifyFirestoreError(err);
+    syncState.connected = false;
+    syncState.permissionDenied = classified.permissionDenied;
+    syncState.error = classified.message;
+    return false;
+  }
+}
+
+export function hasPendingFirestoreSync(): boolean {
+  return pendingDbForSync !== null;
+}
+
+export async function flushFirestoreSync(): Promise<void> {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer);
+    debounceTimer = null;
+  }
+  const targetDb = pendingDbForSync;
+  pendingDbForSync = null;
+  if (!targetDb) return;
+  await syncDatabaseToFirestore(targetDb, { force: false });
+}
+
 export function scheduleFirestoreSync(db: LogisticsDatabase): void {
   const cfg = loadFirebaseConfig();
   if (!cfg.configured) return;
 
   pendingDbForSync = db;
+  // On Vercel serverless, flushing is awaited before sending the HTTP response via middleware.
+  if (process.env.VERCEL) {
+    return;
+  }
+
   if (debounceTimer) {
     clearTimeout(debounceTimer);
   }

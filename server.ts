@@ -54,15 +54,21 @@ import {
   appendAuditLog,
   appendHistoryAction,
   createBackupSnapshot,
+  hasLocalDbFile,
   loadDb,
   readBackupFile,
   restoreBackupSnapshot,
   saveDb,
+  saveDbLocalOnly,
   toPublicUser,
 } from './server/store.ts';
 import {
+  flushFirestoreSync,
   getFirestoreCloudStatus,
+  hasPendingFirestoreSync,
+  hydrateDatabaseFromFirestore,
   syncDatabaseToFirestore,
+  syncUserCredentialsFromFirestore,
 } from './server/firestoreAdmin.ts';
 
 interface AuthContext {
@@ -88,6 +94,72 @@ app.use(
     },
   })
 );
+
+let hydratedOnce = false;
+let lastHydratedAtMs = 0;
+let inFlightHydration: Promise<void> | null = null;
+const VERCEL_HYDRATION_TTL_MS = 15_000;
+
+async function ensureFirestoreHydrated(): Promise<void> {
+  const isVercel = Boolean(process.env.VERCEL);
+  const now = Date.now();
+  const shouldHydrate = isVercel
+    ? !hydratedOnce || now - lastHydratedAtMs >= VERCEL_HYDRATION_TTL_MS
+    : !hydratedOnce && !hasLocalDbFile();
+
+  if (!shouldHydrate) return;
+  if (inFlightHydration) return inFlightHydration;
+
+  inFlightHydration = (async () => {
+    try {
+      const db = loadDb();
+      const hydrated = await hydrateDatabaseFromFirestore(db);
+      if (hydrated) {
+        saveDbLocalOnly(db);
+      }
+      hydratedOnce = true;
+      lastHydratedAtMs = Date.now();
+    } catch {
+      // Non-blocking fallback to local datastore if Firestore is temporarily unreachable
+    }
+  })().finally(() => {
+    inFlightHydration = null;
+  });
+
+  return inFlightHydration;
+}
+
+app.use('/api', async (_req, res, next) => {
+  await ensureFirestoreHydrated();
+  if (!process.env.VERCEL) {
+    next();
+    return;
+  }
+
+  const origJson = res.json.bind(res);
+  const origSend = res.send.bind(res);
+  let flushStarted = false;
+
+  const flushAndFinish = (fn: () => Response): Response => {
+    if (flushStarted || !hasPendingFirestoreSync()) {
+      return fn();
+    }
+    flushStarted = true;
+    void flushFirestoreSync()
+      .catch(() => {
+        // Error captured in syncState
+      })
+      .finally(() => {
+        lastHydratedAtMs = Date.now();
+        fn();
+      });
+    return res;
+  };
+
+  res.json = ((body?: unknown) => flushAndFinish(() => origJson(body))) as Response['json'];
+  res.send = ((body?: unknown) => flushAndFinish(() => origSend(body))) as Response['send'];
+  next();
+});
 
 function getClientIp(req: Request): string {
   const fwd = req.headers['x-forwarded-for'];
@@ -336,13 +408,38 @@ app.post('/api/auth/bootstrap-admin', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const db = loadDb();
   const { identifier, password } = req.body as { identifier?: string; password?: string };
-  if (!identifier || !password) {
+  if (
+    !identifier ||
+    !password ||
+    typeof identifier !== 'string' ||
+    typeof password !== 'string'
+  ) {
     res.status(400).json({ error: 'Username/email and password are required.' });
     return;
   }
+
+  // Pull any credential changes or one-time passwordReset entered in Firebase Console
+  const syncedCreds = await syncUserCredentialsFromFirestore(db);
+  if (syncedCreds.updated) {
+    for (const resetUser of syncedCreds.resetUsernames) {
+      appendAuditLog(db, {
+        actionType: 'SYSTEM',
+        status: 'Warning',
+        actorId: 'firestore-console',
+        actorName: 'Firebase Console Admin',
+        actorRole: 'Super Admin',
+        resource: `users/${resetUser}`,
+        summary: `Applied one-time password recovery from Firestore Console for @${resetUser} and hashed credentials.`,
+        ipAddress: getClientIp(req),
+        deviceInfo: getDeviceInfo(req),
+      });
+    }
+    saveDb(db);
+  }
+
   const cleanId = identifier.trim().replace(/^@/, '').toLowerCase();
   const user = db.users.find(
     (u) => u.username.toLowerCase() === cleanId || u.email.toLowerCase() === cleanId
@@ -2408,20 +2505,22 @@ app.post('/api/backups/:id/restore', requirePermission('settings', 'backups', 'u
   }
 });
 
-// Automated daily backup scheduler (checks every 6 hours, runs once per 24h)
-setInterval(() => {
-  try {
-    const db = loadDb();
-    if (!db.settings.autoDailyBackups) return;
-    const latest = db.backups[0];
-    const ageMs = latest ? Date.now() - new Date(latest.createdAt).getTime() : Infinity;
-    if (ageMs >= 24 * 60 * 60 * 1000) {
-      createBackupSnapshot(db, 'Automated Daily Scheduler', 'scheduled');
+// Automated daily backup scheduler (checks every 6 hours, runs once per 24h; skipped on serverless)
+if (!process.env.VERCEL) {
+  setInterval(() => {
+    try {
+      const db = loadDb();
+      if (!db.settings.autoDailyBackups) return;
+      const latest = db.backups[0];
+      const ageMs = latest ? Date.now() - new Date(latest.createdAt).getTime() : Infinity;
+      if (ageMs >= 24 * 60 * 60 * 1000) {
+        createBackupSnapshot(db, 'Automated Daily Scheduler', 'scheduled');
+      }
+    } catch {
+      // Ignore scheduled backup error to avoid crashing server
     }
-  } catch {
-    // Ignore scheduled backup error to avoid crashing server
-  }
-}, 6 * 60 * 60 * 1000).unref();
+  }, 6 * 60 * 60 * 1000).unref();
+}
 
 // ============================================================================
 // SERVER-SIDE CLOUD FIRESTORE SYNC (ALL 15 PAGE COLLECTIONS — NO GOOGLE AUTH)
@@ -2467,6 +2566,7 @@ app.post('/api/cloud/sync', requirePermission('settings', 'backups', 'write'), a
 // ============================================================================
 
 async function startServer(): Promise<void> {
+  await ensureFirestoreHydrated();
   const bootDb = loadDb();
   void syncDatabaseToFirestore(bootDb, { force: false }).catch(() => {
     // Non-blocking startup mirror; status reported in Settings -> Cloud & Backups
@@ -2475,7 +2575,8 @@ async function startServer(): Promise<void> {
   const httpServer = http.createServer(app);
 
   if (!isProd) {
-    const { createServer: createViteServer } = await import('vite');
+    const vitePkg = 'vite';
+    const { createServer: createViteServer } = await import(vitePkg);
     const vite = await createViteServer({
       server: {
         middlewareMode: true,
@@ -2499,4 +2600,9 @@ async function startServer(): Promise<void> {
   });
 }
 
-startServer();
+if (!process.env.VERCEL) {
+  void startServer();
+}
+
+export { app };
+export default app;

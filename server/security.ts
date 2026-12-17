@@ -1,11 +1,27 @@
 import crypto from 'crypto';
 import net from 'net';
 
-// Signing key: read from process.env.SESSION_SECRET with ephemeral in-memory random fallback.
-const SESSION_SIGNING_KEY =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.trim().length >= 16
-    ? process.env.SESSION_SECRET.trim()
-    : crypto.randomBytes(32).toString('hex');
+// Signing key: read from process.env.SESSION_SECRET; if unset on serverless hosts with
+// server-only Firebase credentials, derive a consistent key from that private credential
+// so multiple serverless instances validate sessions consistently; otherwise ephemeral random key.
+function resolveSessionSigningKey(): string {
+  const explicit = process.env.SESSION_SECRET?.trim();
+  if (explicit && explicit.length >= 16) {
+    return explicit;
+  }
+  const saSecret =
+    process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim() ||
+    process.env.FIREBASE_PRIVATE_KEY?.trim();
+  if (saSecret && saSecret.length >= 32) {
+    return crypto
+      .createHash('sha256')
+      .update(`sahan-xamuul-session-v1:${saSecret}`, 'utf8')
+      .digest('hex');
+  }
+  return crypto.randomBytes(32).toString('hex');
+}
+
+const SESSION_SIGNING_KEY = resolveSessionSigningKey();
 
 const TOKEN_TTL_MS = 1000 * 60 * 60 * 12; // 12 hours
 
