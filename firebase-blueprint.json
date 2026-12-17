@@ -95,7 +95,7 @@
     },
     "Shipment": {
       "title": "Shipment",
-      "description": "Cloud-synced Horn of Africa freight shipment record (no customer PII).",
+      "description": "Cloud-synced Horn of Africa freight shipment record for Live Fleet Map.",
       "type": "object",
       "properties": {
         "id": {
@@ -189,9 +189,93 @@
         "updatedAt"
       ]
     },
+    "CustomerCompany": {
+      "title": "CustomerCompany",
+      "description": "Cloud-synced shipper / customer company directory entry (strictly owner or admin scoped).",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "companyName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "registrationCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 48
+        },
+        "contactName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 100
+        },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "contactPhone": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 40
+        },
+        "city": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "industry": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "totalLoads": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "companyName",
+        "registrationCode",
+        "contactName",
+        "contactEmail",
+        "contactPhone",
+        "city",
+        "industry",
+        "verified",
+        "totalLoads",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
     "FleetVehicle": {
       "title": "FleetVehicle",
-      "description": "Cloud-synced commercial truck or trailer unit registered in Sahan Xamuul.",
+      "description": "Cloud-synced commercial truck or trailer unit registered in Fleet & Vehicles.",
       "type": "object",
       "properties": {
         "id": {
@@ -257,7 +341,7 @@
     },
     "LoadRequest": {
       "title": "LoadRequest",
-      "description": "Cloud-synced freight load submission for carrier bidding and dispatch.",
+      "description": "Cloud-synced freight load submission for Customers & Fleet bidding board.",
       "type": "object",
       "properties": {
         "id": {
@@ -473,6 +557,393 @@
         "createdAt"
       ]
     },
+    "AnalyticsSnapshot": {
+      "title": "AnalyticsSnapshot",
+      "description": "Cloud-synced KPI and carrier performance summary for Analytics & Reports.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "totalShipments": {
+          "type": "number"
+        },
+        "onTimeDeliveryPct": {
+          "type": "number"
+        },
+        "avgTransitHours": {
+          "type": "number"
+        },
+        "totalTonnage": {
+          "type": "number"
+        },
+        "avgFleetSpeedKmh": {
+          "type": "number"
+        },
+        "epodCoveragePct": {
+          "type": "number"
+        },
+        "carrierCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "totalShipments",
+        "onTimeDeliveryPct",
+        "avgTransitHours",
+        "totalTonnage",
+        "avgFleetSpeedKmh",
+        "epodCoveragePct",
+        "carrierCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlertNotification": {
+      "title": "AlertNotification",
+      "description": "Cloud-synced operational alert inbox record for Notifications page.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["workflow", "shipment", "system"]
+        },
+        "channel": {
+          "type": "string",
+          "enum": ["email", "sms", "webhook"]
+        },
+        "triggerEvent": {
+          "type": "string",
+          "enum": ["Pending", "Dispatched", "In-Transit", "Delayed", "Delivered", "LowStock", "Workflow", "Security"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "message": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 500
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "trackingCode": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "category",
+        "channel",
+        "triggerEvent",
+        "title",
+        "message",
+        "read",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlertRule": {
+      "title": "AlertRule",
+      "description": "Cloud-synced alert notification routing rule for Notifications page.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "triggerEvent": {
+          "type": "string",
+          "enum": ["Pending", "Dispatched", "In-Transit", "Delayed", "Delivered", "LowStock"]
+        },
+        "channels": {
+          "type": "array"
+        },
+        "recipientTarget": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160
+        },
+        "webhookUrl": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "triggerEvent",
+        "channels",
+        "recipientTarget",
+        "enabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RolePresetRecord": {
+      "title": "RolePresetRecord",
+      "description": "Cloud-synced RBAC role preset metadata for System Management.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "locked": {
+          "type": "boolean"
+        },
+        "grantedCount": {
+          "type": "number"
+        },
+        "totalCount": {
+          "type": "number"
+        },
+        "moduleCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "name",
+        "description",
+        "locked",
+        "grantedCount",
+        "totalCount",
+        "moduleCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "HistoryActionRecord": {
+      "title": "HistoryActionRecord",
+      "description": "Immutable operational history action log for System Management.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "module": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "action": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "actorRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "entityCode": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "module",
+        "action",
+        "actorName",
+        "actorRole",
+        "summary",
+        "recordedAt",
+        "createdAt"
+      ]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Admin-only immutable security audit log entry for System Management.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actionType": {
+          "type": "string",
+          "enum": ["CREATE", "UPDATE", "DELETE", "LOGIN", "PERMISSION_CHANGE", "ACCOUNT_LOCK", "EXPORT", "SYSTEM"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Success", "Warning", "Failed", "Flagged"]
+        },
+        "actorName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "actorRole": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "summary": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 400
+        },
+        "recordedAt": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "actionType",
+        "status",
+        "actorName",
+        "actorRole",
+        "resource",
+        "summary",
+        "recordedAt",
+        "createdAt"
+      ]
+    },
     "OrganizationConfig": {
       "title": "OrganizationConfig",
       "description": "Cloud-synced Sahan Xamuul company settings and dispatch governance toggles.",
@@ -534,6 +1005,71 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "BackupSnapshotRecord": {
+      "title": "BackupSnapshotRecord",
+      "description": "Admin-only immutable backup snapshot metadata for Settings & Backups.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "trigger": {
+          "type": "string",
+          "enum": ["manual", "scheduled"]
+        },
+        "sizeBytes": {
+          "type": "number"
+        },
+        "sha256": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "encrypted": {
+          "type": "boolean"
+        },
+        "snapshotCreatedAt": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "fileName",
+        "createdBy",
+        "trigger",
+        "sizeBytes",
+        "sha256",
+        "encrypted",
+        "snapshotCreatedAt",
+        "createdAt"
+      ]
     }
   },
   "firestore": {
@@ -551,27 +1087,59 @@
     },
     "/shipments/{shipmentId}": {
       "schema": { "$ref": "#/entities/Shipment" },
-      "description": "Cloud-synced freight shipment records for Horn of Africa trade corridors."
+      "description": "Live Fleet Map freight shipment records across Horn of Africa trade corridors."
     },
-    "/vehicles/{vehicleId}": {
-      "schema": { "$ref": "#/entities/FleetVehicle" },
-      "description": "Cloud-synced commercial fleet vehicles."
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerCompany" },
+      "description": "Customers & Loads shipper company directory records (owner/admin scoped)."
     },
     "/loadRequests/{requestId}": {
       "schema": { "$ref": "#/entities/LoadRequest" },
-      "description": "Cloud-synced freight load requests."
+      "description": "Customers & Fleet load board request records."
     },
-    "/inventory/{itemId}": {
-      "schema": { "$ref": "#/entities/InventoryItem" },
-      "description": "Cloud-synced warehouse SKU inventory records."
+    "/vehicles/{vehicleId}": {
+      "schema": { "$ref": "#/entities/FleetVehicle" },
+      "description": "Fleet & Vehicles commercial truck and trailer records."
     },
     "/epods/{epodId}": {
       "schema": { "$ref": "#/entities/EpodReceipt" },
-      "description": "Verified compact ePOD receipts linked to existing shipments."
+      "description": "Driver ePOD verified compact receipt records linked to existing shipments."
+    },
+    "/inventory/{itemId}": {
+      "schema": { "$ref": "#/entities/InventoryItem" },
+      "description": "Warehouse & Inventory SKU stock records."
+    },
+    "/analyticsSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/AnalyticsSnapshot" },
+      "description": "Analytics & Reports operational KPI snapshots."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AlertNotification" },
+      "description": "Notifications inbox records."
+    },
+    "/alertRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/AlertRule" },
+      "description": "Notifications automated alert routing rules."
+    },
+    "/roles/{roleId}": {
+      "schema": { "$ref": "#/entities/RolePresetRecord" },
+      "description": "System Management RBAC role presets."
+    },
+    "/historyActions/{actionId}": {
+      "schema": { "$ref": "#/entities/HistoryActionRecord" },
+      "description": "System Management operational action history log."
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "System Management immutable security audit log."
     },
     "/organizations/{orgId}": {
       "schema": { "$ref": "#/entities/OrganizationConfig" },
-      "description": "Organization configuration document for Sahan Xamuul."
+      "description": "Settings company profile and dispatch workflow configuration."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "#/entities/BackupSnapshotRecord" },
+      "description": "Settings disaster recovery backup snapshot metadata."
     }
   }
 }

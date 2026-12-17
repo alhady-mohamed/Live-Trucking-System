@@ -125,6 +125,32 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidCustomerCompany(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'companyName', 'registrationCode', 'contactName',
+          'contactEmail', 'contactPhone', 'city', 'industry', 'verified',
+          'totalLoads', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'companyName', 'registrationCode', 'contactName',
+          'contactEmail', 'contactPhone', 'city', 'industry', 'verified',
+          'totalLoads', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.companyName, 2, 120) &&
+        isValidString(data.registrationCode, 2, 48) &&
+        isValidString(data.contactName, 2, 100) &&
+        isValidString(data.contactEmail, 3, 160) &&
+        isValidString(data.contactPhone, 3, 40) &&
+        isValidString(data.city, 2, 64) &&
+        isValidString(data.industry, 2, 80) &&
+        data.verified is bool &&
+        data.totalLoads is number && data.totalLoads >= 0 && data.totalLoads <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidFleetVehicle(data) {
       return data.keys().hasAll([
           'id', 'ownerId', 'plateNumber', 'vehicleType', 'carrierName',
@@ -217,6 +243,140 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidAnalyticsSnapshot(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'totalShipments', 'onTimeDeliveryPct', 'avgTransitHours',
+          'totalTonnage', 'avgFleetSpeedKmh', 'epodCoveragePct', 'carrierCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'totalShipments', 'onTimeDeliveryPct', 'avgTransitHours',
+          'totalTonnage', 'avgFleetSpeedKmh', 'epodCoveragePct', 'carrierCount',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.totalShipments is number && data.totalShipments >= 0 && data.totalShipments <= 1000000 &&
+        data.onTimeDeliveryPct is number && data.onTimeDeliveryPct >= 0 && data.onTimeDeliveryPct <= 100 &&
+        data.avgTransitHours is number && data.avgTransitHours >= 0 && data.avgTransitHours <= 10000 &&
+        data.totalTonnage is number && data.totalTonnage >= 0 && data.totalTonnage <= 10000000 &&
+        data.avgFleetSpeedKmh is number && data.avgFleetSpeedKmh >= 0 && data.avgFleetSpeedKmh <= 180 &&
+        data.epodCoveragePct is number && data.epodCoveragePct >= 0 && data.epodCoveragePct <= 100 &&
+        data.carrierCount is number && data.carrierCount >= 0 && data.carrierCount <= 100000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAlertNotification(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'category', 'channel', 'triggerEvent',
+          'title', 'message', 'read', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'category', 'channel', 'triggerEvent',
+          'title', 'message', 'read', 'trackingCode', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.category in ['workflow', 'shipment', 'system'] &&
+        data.channel in ['email', 'sms', 'webhook'] &&
+        data.triggerEvent in ['Pending', 'Dispatched', 'In-Transit', 'Delayed', 'Delivered', 'LowStock', 'Workflow', 'Security'] &&
+        isValidString(data.title, 2, 160) &&
+        isValidString(data.message, 2, 500) &&
+        data.read is bool &&
+        (!('trackingCode' in data) || isValidString(data.trackingCode, 0, 32)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAlertRule(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'triggerEvent', 'channels',
+          'recipientTarget', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'triggerEvent', 'channels',
+          'recipientTarget', 'webhookUrl', 'enabled', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.name, 2, 120) &&
+        data.triggerEvent in ['Pending', 'Dispatched', 'In-Transit', 'Delayed', 'Delivered', 'LowStock'] &&
+        data.channels is list &&
+        data.channels.size() >= 1 &&
+        data.channels.size() <= 3 &&
+        data.channels[0] is string &&
+        data.channels.hasOnly(['email', 'sms', 'webhook']) &&
+        isValidString(data.recipientTarget, 2, 160) &&
+        (!('webhookUrl' in data) || isValidString(data.webhookUrl, 0, 256)) &&
+        data.enabled is bool &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRolePreset(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'name', 'description', 'locked',
+          'grantedCount', 'totalCount', 'moduleCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'name', 'description', 'locked',
+          'grantedCount', 'totalCount', 'moduleCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.name, 2, 80) &&
+        isValidString(data.description, 0, 300) &&
+        data.locked is bool &&
+        data.grantedCount is number && data.grantedCount >= 0 && data.grantedCount <= 500 &&
+        data.totalCount is number && data.totalCount >= 0 && data.totalCount <= 500 &&
+        data.moduleCount is number && data.moduleCount >= 0 && data.moduleCount <= 50 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidHistoryAction(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'module', 'action', 'actorName',
+          'actorRole', 'summary', 'recordedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'module', 'action', 'actorName',
+          'actorRole', 'entityCode', 'summary', 'recordedAt', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.module, 2, 64) &&
+        isValidString(data.action, 2, 64) &&
+        isValidString(data.actorName, 1, 100) &&
+        isValidString(data.actorRole, 1, 80) &&
+        (!('entityCode' in data) || isValidString(data.entityCode, 0, 64)) &&
+        isValidString(data.summary, 2, 400) &&
+        isValidString(data.recordedAt, 4, 64) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'actionType', 'status', 'actorName',
+          'actorRole', 'resource', 'summary', 'recordedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'actionType', 'status', 'actorName',
+          'actorRole', 'resource', 'summary', 'recordedAt', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.actionType in ['CREATE', 'UPDATE', 'DELETE', 'LOGIN', 'PERMISSION_CHANGE', 'ACCOUNT_LOCK', 'EXPORT', 'SYSTEM'] &&
+        data.status in ['Success', 'Warning', 'Failed', 'Flagged'] &&
+        isValidString(data.actorName, 1, 100) &&
+        isValidString(data.actorRole, 1, 80) &&
+        isValidString(data.resource, 1, 128) &&
+        isValidString(data.summary, 2, 400) &&
+        isValidString(data.recordedAt, 4, 64) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidOrganizationConfig(data) {
       return data.keys().hasAll([
           'orgId', 'companyName', 'headquartersCity', 'defaultLocale',
@@ -238,6 +398,27 @@ service cloud.firestore {
         data.autoDispatchShipmentOnAccept is bool &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidBackupRecord(data) {
+      return data.keys().hasAll([
+          'id', 'ownerId', 'fileName', 'createdBy', 'trigger',
+          'sizeBytes', 'sha256', 'encrypted', 'snapshotCreatedAt', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'ownerId', 'fileName', 'createdBy', 'trigger',
+          'sizeBytes', 'sha256', 'encrypted', 'snapshotCreatedAt', 'createdAt'
+        ]) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        isValidString(data.fileName, 3, 160) &&
+        isValidString(data.createdBy, 1, 100) &&
+        data.trigger in ['manual', 'scheduled'] &&
+        data.sizeBytes is number && data.sizeBytes >= 0 && data.sizeBytes <= 1073741824 &&
+        isValidString(data.sha256, 8, 128) &&
+        data.encrypted is bool &&
+        isValidString(data.snapshotCreatedAt, 4, 64) &&
+        data.createdAt is timestamp;
     }
 
     // =========================================================================
@@ -321,11 +502,11 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION: /shipments/{shipmentId}
+    // PAGE 1 (LIVE FLEET MAP): /shipments/{shipmentId}
     // =========================================================================
     match /shipments/{shipmentId} {
       allow get: if isSignedIn() && isValidId(shipmentId) &&
-        (existing().ownerId == request.auth.uid || isAdmin());
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isSignedIn() &&
         (resource.data.ownerId == request.auth.uid || isAdmin());
@@ -366,49 +547,53 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION: /vehicles/{vehicleId}
+    // PAGE 2 (CUSTOMERS & LOADS): /customers/{customerId}
     // =========================================================================
-    match /vehicles/{vehicleId} {
-      allow get: if isSignedIn() && isValidId(vehicleId) &&
-        (existing().ownerId == request.auth.uid || isAdmin());
+    match /customers/{customerId} {
+      allow get: if isSignedIn() && isValidId(customerId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isSignedIn() &&
         (resource.data.ownerId == request.auth.uid || isAdmin());
 
       allow create: if isVerified() &&
-        isValidId(vehicleId) &&
-        isValidFleetVehicle(incoming()) &&
-        incoming().id == vehicleId &&
+        isValidId(customerId) &&
+        isValidCustomerCompany(incoming()) &&
+        incoming().id == customerId &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        incoming().updatedAt == request.time;
+        incoming().updatedAt == request.time &&
+        (incoming().verified == false || isAdmin());
 
       allow update: if isVerified() &&
-        isValidId(vehicleId) &&
-        isValidFleetVehicle(incoming()) &&
+        isValidId(customerId) &&
+        isValidCustomerCompany(incoming()) &&
         incoming().id == existing().id &&
         incoming().ownerId == existing().ownerId &&
+        incoming().registrationCode == existing().registrationCode &&
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
           (
             existing().ownerId == request.auth.uid &&
+            incoming().verified == existing().verified &&
             incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'currentHub', 'capacityTons', 'updatedAt'
+              'companyName', 'contactName', 'contactEmail', 'contactPhone',
+              'city', 'industry', 'totalLoads', 'updatedAt'
             ])
           )
         );
 
-      allow delete: if isAdmin() && isValidId(vehicleId);
+      allow delete: if isAdmin() && isValidId(customerId);
     }
 
     // =========================================================================
-    // COLLECTION: /loadRequests/{requestId}
+    // PAGE 2 & 3 (LOAD BOARD): /loadRequests/{requestId}
     // =========================================================================
     match /loadRequests/{requestId} {
       allow get: if isSignedIn() && isValidId(requestId) &&
-        (existing().ownerId == request.auth.uid || isAdmin());
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isSignedIn() &&
         (resource.data.ownerId == request.auth.uid || isAdmin());
@@ -445,11 +630,71 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION: /inventory/{itemId}
+    // PAGE 3 (FLEET & VEHICLES): /vehicles/{vehicleId}
+    // =========================================================================
+    match /vehicles/{vehicleId} {
+      allow get: if isSignedIn() && isValidId(vehicleId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(vehicleId) &&
+        isValidFleetVehicle(incoming()) &&
+        incoming().id == vehicleId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(vehicleId) &&
+        isValidFleetVehicle(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'currentHub', 'capacityTons', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(vehicleId);
+    }
+
+    // =========================================================================
+    // PAGE 4 (DRIVER ePOD): /epods/{epodId}
+    // =========================================================================
+    match /epods/{epodId} {
+      allow get: if isSignedIn() && isValidId(epodId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(epodId) &&
+        isValidEpodReceipt(incoming()) &&
+        incoming().id == epodId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        exists(/databases/$(database)/documents/shipments/$(incoming().shipmentId));
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(epodId);
+    }
+
+    // =========================================================================
+    // PAGE 5 (WAREHOUSE & INVENTORY): /inventory/{itemId}
     // =========================================================================
     match /inventory/{itemId} {
       allow get: if isSignedIn() && isValidId(itemId) &&
-        (existing().ownerId == request.auth.uid || isAdmin());
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isSignedIn() &&
         (resource.data.ownerId == request.auth.uid || isAdmin());
@@ -484,29 +729,203 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // COLLECTION: /epods/{epodId}
+    // PAGE 6 (ANALYTICS & REPORTS): /analyticsSnapshots/{snapshotId}
     // =========================================================================
-    match /epods/{epodId} {
-      allow get: if isSignedIn() && isValidId(epodId) &&
-        (existing().ownerId == request.auth.uid || isAdmin());
+    match /analyticsSnapshots/{snapshotId} {
+      allow get: if isSignedIn() && isValidId(snapshotId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
 
       allow list: if isSignedIn() &&
         (resource.data.ownerId == request.auth.uid || isAdmin());
 
       allow create: if isVerified() &&
-        isValidId(epodId) &&
-        isValidEpodReceipt(incoming()) &&
-        incoming().id == epodId &&
+        isValidId(snapshotId) &&
+        isValidAnalyticsSnapshot(incoming()) &&
+        incoming().id == snapshotId &&
         incoming().ownerId == request.auth.uid &&
         incoming().createdAt == request.time &&
-        exists(/databases/$(database)/documents/shipments/$(incoming().shipmentId));
+        incoming().updatedAt == request.time;
 
-      allow update: if false;
-      allow delete: if isAdmin() && isValidId(epodId);
+      allow update: if isVerified() &&
+        isValidId(snapshotId) &&
+        isValidAnalyticsSnapshot(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'totalShipments', 'onTimeDeliveryPct', 'avgTransitHours',
+              'totalTonnage', 'avgFleetSpeedKmh', 'epodCoveragePct',
+              'carrierCount', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(snapshotId);
     }
 
     // =========================================================================
-    // COLLECTION: /organizations/{orgId}
+    // PAGE 7 (NOTIFICATIONS INBOX): /notifications/{notificationId}
+    // =========================================================================
+    match /notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(notificationId) &&
+        isValidAlertNotification(incoming()) &&
+        incoming().id == notificationId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(notificationId) &&
+        isValidAlertNotification(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().category == existing().category &&
+        incoming().channel == existing().channel &&
+        incoming().triggerEvent == existing().triggerEvent &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['read', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(notificationId);
+    }
+
+    // =========================================================================
+    // PAGE 7 (ALERT ROUTING RULES): /alertRules/{ruleId}
+    // =========================================================================
+    match /alertRules/{ruleId} {
+      allow get: if isSignedIn() && isValidId(ruleId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(ruleId) &&
+        isValidAlertRule(incoming()) &&
+        incoming().id == ruleId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isVerified() &&
+        isValidId(ruleId) &&
+        isValidAlertRule(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        (
+          isAdmin() ||
+          (
+            existing().ownerId == request.auth.uid &&
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['enabled', 'updatedAt']) ||
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'name', 'triggerEvent', 'channels', 'recipientTarget', 'webhookUrl', 'enabled', 'updatedAt'
+              ])
+            )
+          )
+        );
+
+      allow delete: if isVerified() && isValidId(ruleId) &&
+        (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    // =========================================================================
+    // PAGE 8 (SYSTEM MANAGEMENT — ROLES): /roles/{roleId}
+    // =========================================================================
+    match /roles/{roleId} {
+      allow get: if isSignedIn() && isValidId(roleId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(roleId) &&
+        isValidRolePreset(incoming()) &&
+        incoming().id == roleId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(roleId) &&
+        isValidRolePreset(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().locked == existing().locked &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'description', 'grantedCount', 'totalCount', 'moduleCount', 'updatedAt'
+        ]) &&
+        isAdmin();
+
+      allow delete: if isAdmin() && isValidId(roleId) && existing().locked == false;
+    }
+
+    // =========================================================================
+    // PAGE 8 (SYSTEM MANAGEMENT — HISTORY ACTIONS): /historyActions/{actionId}
+    // =========================================================================
+    match /historyActions/{actionId} {
+      allow get: if isSignedIn() && isValidId(actionId) &&
+        (isAdmin() || resource == null || existing().ownerId == request.auth.uid);
+
+      allow list: if isSignedIn() &&
+        (resource.data.ownerId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified() &&
+        isValidId(actionId) &&
+        isValidHistoryAction(incoming()) &&
+        incoming().id == actionId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(actionId);
+    }
+
+    // =========================================================================
+    // PAGE 8 (SYSTEM MANAGEMENT — IMMUTABLE AUDIT LOGS): /auditLogs/{logId}
+    // =========================================================================
+    match /auditLogs/{logId} {
+      allow get: if isAdmin() && isValidId(logId);
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(logId) &&
+        isValidAuditLog(incoming()) &&
+        incoming().id == logId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // =========================================================================
+    // PAGE 9 (SETTINGS — ORGANIZATION CONFIG): /organizations/{orgId}
     // =========================================================================
     match /organizations/{orgId} {
       allow get: if isSignedIn() && isValidId(orgId) && (orgId == 'default' || isAdmin());
@@ -529,6 +948,25 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // PAGE 9 (SETTINGS — BACKUP SNAPSHOT METADATA): /backups/{backupId}
+    // =========================================================================
+    match /backups/{backupId} {
+      allow get: if isAdmin() && isValidId(backupId);
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(backupId) &&
+        isValidBackupRecord(incoming()) &&
+        incoming().id == backupId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        isAdmin();
+
+      allow update: if false;
+      allow delete: if isAdmin() && isValidId(backupId);
     }
   }
 }

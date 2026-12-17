@@ -30,6 +30,7 @@ import {
   encryptBackupPayload,
   sha256Hex,
 } from './security.ts';
+import { scheduleFirestoreSync } from './firestoreAdmin.ts';
 
 const DATA_DIR = path.resolve(process.cwd(), '.data');
 const DB_FILE = path.join(DATA_DIR, 'logistics-db.json');
@@ -880,16 +881,22 @@ function createInitialDatabase(): LogisticsDatabase {
 }
 
 let cachedDb: LogisticsDatabase | null = null;
+let cachedDbMtimeMs = 0;
 
 export function loadDb(): LogisticsDatabase {
-  if (cachedDb) return cachedDb;
   ensureDirs();
   if (fs.existsSync(DB_FILE)) {
     try {
+      const stat = fs.statSync(DB_FILE);
+      if (cachedDb && stat.mtimeMs === cachedDbMtimeMs) {
+        return cachedDb;
+      }
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       cachedDb = JSON.parse(raw) as LogisticsDatabase;
+      cachedDbMtimeMs = stat.mtimeMs;
       return cachedDb;
     } catch {
+      if (cachedDb) return cachedDb;
       // Fall through to reinitialize if corrupted
     }
   }
@@ -905,6 +912,12 @@ export function saveDb(db: LogisticsDatabase): void {
   const tmpFile = `${DB_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(db, null, 2), 'utf8');
   fs.renameSync(tmpFile, DB_FILE);
+  try {
+    cachedDbMtimeMs = fs.statSync(DB_FILE).mtimeMs;
+  } catch {
+    // ignore stat error
+  }
+  scheduleFirestoreSync(db);
 }
 
 export function toPublicUser(user: SystemUser): PublicSystemUser {

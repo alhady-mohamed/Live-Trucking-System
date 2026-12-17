@@ -1,18 +1,21 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import {
   AlertCircle,
   Building2,
+  Check,
   CheckCircle2,
   Cloud,
   CloudUpload,
+  Copy,
   DatabaseBackup,
   Download,
+  Eye,
+  EyeOff,
   Fingerprint,
   Globe,
   KeyRound,
   Layers,
-  LogOut,
   Mail,
   MapPin,
   Monitor,
@@ -20,26 +23,23 @@ import {
   Palette,
   Pencil,
   Phone,
+  RefreshCw,
   RotateCcw,
   Save,
   Settings,
   ShieldCheck,
   Sun,
   UserCheck,
+  Wand2,
   X,
   XCircle,
 } from 'lucide-react';
 import type {
   BackupSnapshotMeta,
   CurrencyCode,
-  EpodSubmission,
-  FleetVehicle,
-  InventoryItem,
-  LoadRequest,
   LocaleCode,
   PublicSystemUser,
   RolePermissionMatrix,
-  Shipment,
   SystemSettings,
 } from '../types/logistics.ts';
 import { apiDownloadBlob, apiRequest } from '../lib/api.ts';
@@ -52,7 +52,6 @@ import {
 import { LOCALE_ENGLISH_NAMES, LOCALE_LABELS, translate } from '../lib/i18n.ts';
 import { hasPermission } from '../lib/rbac.ts';
 import { SOMALI_HUBS } from '../lib/somaliaCorridors.ts';
-import { useFirebase } from '../context/FirebaseProvider.tsx';
 import {
   BrandLogo,
   buildBrandLogoSvg,
@@ -67,6 +66,45 @@ import {
 import { PageToolbar, ToolbarSearch, ToolbarSelect } from './PageToolbar.tsx';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
+interface CloudCollectionCounts {
+  shipments: number;
+  customers: number;
+  loadRequests: number;
+  vehicles: number;
+  epods: number;
+  inventory: number;
+  analyticsSnapshots: number;
+  notifications: number;
+  alertRules: number;
+  users: number;
+  roles: number;
+  historyActions: number;
+  auditLogs: number;
+  organizations: number;
+  backups: number;
+}
+
+interface CloudStatusResponse {
+  configured: boolean;
+  projectId: string;
+  databaseId: string;
+  connected: boolean;
+  permissionDenied: boolean;
+  error: string | null;
+  lastSyncedAt: string | null;
+  lastWrittenDocs: number;
+  counts: CloudCollectionCounts;
+  localCounts: CloudCollectionCounts;
+}
+
+interface CloudSyncResponse {
+  syncedAt: string;
+  writtenDocs: number;
+  deletedDocs: number;
+  collectionsSynced: number;
+  status: CloudStatusResponse;
+}
+
 interface SettingsPageProps {
   settings: SystemSettings;
   user: PublicSystemUser;
@@ -77,11 +115,6 @@ interface SettingsPageProps {
   themeMode: ThemeMode;
   systemPrefersDark: boolean;
   systemColor: SystemColorId;
-  shipments: Shipment[];
-  vehicles: FleetVehicle[];
-  loadRequests: LoadRequest[];
-  inventory: InventoryItem[];
-  epods: EpodSubmission[];
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onChangeLocale: (loc: LocaleCode) => void;
@@ -153,11 +186,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   themeMode,
   systemPrefersDark,
   systemColor,
-  shipments,
-  vehicles,
-  loadRequests,
-  inventory,
-  epods,
   searchQuery: controlledSearch,
   onSearchChange,
   onChangeLocale,
@@ -168,17 +196,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onDataChanged,
 }) => {
   const { tr, tVal } = useTranslation();
-  const {
-    firebaseUser,
-    projectId,
-    databaseId,
-    cloudCounts,
-    lastSync,
-    syncing,
-    signInWithGoogle,
-    signOutFirebase,
-    pushWorkspaceToCloud,
-  } = useFirebase();
   const canEditGeneral = hasPermission(permissions, 'settings', 'general', 'update');
   const canBackupsRead = hasPermission(permissions, 'settings', 'backups', 'read');
   const canBackupsWrite = hasPermission(permissions, 'settings', 'backups', 'write');
@@ -187,6 +204,36 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [activeTab, setActiveTab] = useState<
     'company' | 'appearance' | 'profile' | 'cloud_backups'
   >('company');
+  const [cloudStatus, setCloudStatus] = useState<CloudStatusResponse | null>(null);
+  const [cloudLoading, setCloudLoading] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+
+  const loadCloudStatus = useCallback(async () => {
+    setCloudLoading(true);
+    try {
+      const res = await apiRequest<CloudStatusResponse>('/api/cloud/status');
+      setCloudStatus(res);
+    } catch (err) {
+      setCloudStatus((prev) =>
+        prev
+          ? {
+              ...prev,
+              connected: false,
+              error: err instanceof Error ? err.message : 'Unable to check Cloud Firestore status.',
+            }
+          : null
+      );
+    } finally {
+      setCloudLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'cloud_backups') {
+      void loadCloudStatus();
+    }
+  }, [activeTab, loadCloudStatus]);
+
   const [logoSurfaceTone, setLogoSurfaceTone] = useState<'light' | 'dark' | 'mono'>('light');
   const [localSearch, setLocalSearch] = useState('');
   const backupQuery = controlledSearch !== undefined ? controlledSearch : localSearch;
@@ -214,8 +261,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   // Personal Profile & Passkey state
   const [fullName, setFullName] = useState(user.fullName);
   const [phone, setPhone] = useState(user.phone);
-  const [terminal, setTerminal] = useState(user.terminal || '');
   const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [copiedNewPassword, setCopiedNewPassword] = useState(false);
   const [passkeyLabel, setPasskeyLabel] = useState('Workstation Touch ID / Security Key');
 
   const [showCompanyModal, setShowCompanyModal] = useState(false);
@@ -250,10 +298,67 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const openProfileModal = () => {
     setFullName(user.fullName);
     setPhone(user.phone);
-    setTerminal(user.terminal || '');
     setNewPassword('');
+    setShowNewPassword(false);
+    setCopiedNewPassword(false);
     setShowProfileModal(true);
   };
+
+  const handleGeneratePassword = () => {
+    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const lower = 'abcdefghijkmnopqrstuvwxyz';
+    const digits = '23456789';
+    const symbols = '!@#$%&*?';
+    const all = upper + lower + digits + symbols;
+    const randomIndex = (max: number): number => {
+      const buf = new Uint32Array(1);
+      window.crypto.getRandomValues(buf);
+      return buf[0] % max;
+    };
+    const chars = [
+      upper[randomIndex(upper.length)],
+      upper[randomIndex(upper.length)],
+      lower[randomIndex(lower.length)],
+      lower[randomIndex(lower.length)],
+      digits[randomIndex(digits.length)],
+      digits[randomIndex(digits.length)],
+      symbols[randomIndex(symbols.length)],
+    ];
+    while (chars.length < 14) {
+      chars.push(all[randomIndex(all.length)]);
+    }
+    for (let i = chars.length - 1; i > 0; i--) {
+      const j = randomIndex(i + 1);
+      [chars[i], chars[j]] = [chars[j], chars[i]];
+    }
+    setNewPassword(chars.join(''));
+    setShowNewPassword(true);
+    setCopiedNewPassword(false);
+  };
+
+  const handleCopyNewPassword = async () => {
+    if (!newPassword) return;
+    try {
+      await navigator.clipboard.writeText(newPassword);
+      setCopiedNewPassword(true);
+      window.setTimeout(() => setCopiedNewPassword(false), 1800);
+    } catch {
+      // Clipboard unavailable
+    }
+  };
+
+  const passwordStrength = useMemo(() => {
+    if (!newPassword) return null;
+    let score = 0;
+    if (newPassword.length >= 8) score += 1;
+    if (newPassword.length >= 12) score += 1;
+    if (/[A-Z]/.test(newPassword) && /[a-z]/.test(newPassword)) score += 1;
+    if (/[0-9]/.test(newPassword) && /[^A-Za-z0-9]/.test(newPassword)) score += 1;
+    if (score <= 1) return { level: 1, label: 'Weak', barClass: 'bg-rose-500', textClass: 'text-rose-600 dark:text-rose-400' };
+    if (score === 2) return { level: 2, label: 'Fair', barClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' };
+    if (score === 3) return { level: 3, label: 'Good', barClass: 'bg-sky-500', textClass: 'text-sky-600 dark:text-sky-400' };
+    return { level: 4, label: 'Strong', barClass: 'bg-emerald-500', textClass: 'text-emerald-600 dark:text-emerald-400' };
+  }, [newPassword]);
 
   const handleSaveCompanySettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -299,7 +404,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         body: JSON.stringify({
           fullName,
           phone,
-          terminal,
+          terminal: user.terminal || '',
           newPassword: newPassword || undefined,
         }),
       });
@@ -456,12 +561,55 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   ];
 
   const cloudMetrics = [
-    { label: tr('Cloud Shipments'), value: cloudCounts?.shipments ?? 0 },
-    { label: tr('Cloud Vehicles'), value: cloudCounts?.vehicles ?? 0 },
-    { label: tr('Load Requests'), value: cloudCounts?.loadRequests ?? 0 },
-    { label: tr('Warehouse SKUs'), value: cloudCounts?.inventory ?? 0 },
-    { label: tr('Verified ePODs'), value: cloudCounts?.epods ?? 0 },
+    { label: tr('Cloud Shipments'), path: '/shipments', value: cloudStatus?.counts.shipments ?? 0, local: cloudStatus?.localCounts.shipments ?? 0 },
+    { label: tr('Cloud Customers'), path: '/customers', value: cloudStatus?.counts.customers ?? 0, local: cloudStatus?.localCounts.customers ?? 0 },
+    { label: tr('Load Requests'), path: '/loadRequests', value: cloudStatus?.counts.loadRequests ?? 0, local: cloudStatus?.localCounts.loadRequests ?? 0 },
+    { label: tr('Cloud Vehicles'), path: '/vehicles', value: cloudStatus?.counts.vehicles ?? 0, local: cloudStatus?.localCounts.vehicles ?? 0 },
+    { label: tr('Verified ePODs'), path: '/epods', value: cloudStatus?.counts.epods ?? 0, local: cloudStatus?.localCounts.epods ?? 0 },
+    { label: tr('Warehouse SKUs'), path: '/inventory', value: cloudStatus?.counts.inventory ?? 0, local: cloudStatus?.localCounts.inventory ?? 0 },
+    { label: tr('Analytics KPIs'), path: '/analyticsSnapshots', value: cloudStatus?.counts.analyticsSnapshots ?? 0, local: cloudStatus?.localCounts.analyticsSnapshots ?? 0 },
+    { label: tr('Notifications'), path: '/notifications', value: cloudStatus?.counts.notifications ?? 0, local: cloudStatus?.localCounts.notifications ?? 0 },
+    { label: tr('Alert Rules'), path: '/alertRules', value: cloudStatus?.counts.alertRules ?? 0, local: cloudStatus?.localCounts.alertRules ?? 0 },
+    { label: tr('System Users'), path: '/users', value: cloudStatus?.counts.users ?? 0, local: cloudStatus?.localCounts.users ?? 0 },
+    { label: tr('RBAC Roles'), path: '/roles', value: cloudStatus?.counts.roles ?? 0, local: cloudStatus?.localCounts.roles ?? 0 },
+    { label: tr('Action History'), path: '/historyActions', value: cloudStatus?.counts.historyActions ?? 0, local: cloudStatus?.localCounts.historyActions ?? 0 },
+    { label: tr('Audit Logs'), path: '/auditLogs', value: cloudStatus?.counts.auditLogs ?? 0, local: cloudStatus?.localCounts.auditLogs ?? 0 },
+    { label: tr('Org Settings'), path: '/organizations', value: cloudStatus?.counts.organizations ?? 0, local: cloudStatus?.localCounts.organizations ?? 0 },
+    { label: tr('Cloud Backups'), path: '/backups', value: cloudStatus?.counts.backups ?? 0, local: cloudStatus?.localCounts.backups ?? 0 },
   ];
+
+  const handleServerCloudSync = async () => {
+    setCloudSyncing(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<CloudSyncResponse>('/api/cloud/sync', {
+        method: 'POST',
+      });
+      setCloudStatus(res.status);
+      if (res.status.connected) {
+        setFeedback({
+          tone: 'success',
+          text: tr(
+            'Synced {0} Firestore collections across all pages ({1} documents written).',
+            res.collectionsSynced,
+            res.writtenDocs
+          ),
+        });
+      } else {
+        setFeedback({
+          tone: 'error',
+          text: res.status.error || tr('Firestore sync failed.'),
+        });
+      }
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Firestore sync failed.'),
+      });
+    } finally {
+      setCloudSyncing(false);
+    }
+  };
 
   const activePreset = getSystemColorPreset(systemColor);
 
@@ -1362,37 +1510,46 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {/* TAB 3: FIREBASE CLOUD SYNC & DISASTER RECOVERY BACKUPS */}
       {activeTab === 'cloud_backups' && (
         <div className="space-y-6">
-          {/* Section A: Firebase Auth & Cloud Firestore Sync */}
+          {/* Section A: Direct Server-Side Cloud Firestore Sync (No Google Auth Required) */}
           <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
             <div className="xl:col-span-4 space-y-1.5">
               <div className="flex items-center gap-2">
                 <Cloud className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
                 <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {tr('Firebase Cloud Firestore Sync')}
+                  {tr('Direct Cloud Firestore Database')}
                 </h3>
               </div>
               <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {tr('Synchronize operational shipments, fleet records, load requests, inventory SKUs, and verified ePODs to Cloud Firestore via Google Auth.')}
+                {tr('Automatically mirrors all 9 platform pages into 15 dedicated Cloud Firestore collections directly from the backend—no Google sign-in required.')}
               </p>
               <div dir="ltr" className="pt-1 font-mono text-[11px] text-slate-400 dark:text-slate-500 space-y-0.5 break-all text-start">
-                <div>{tr('Project:')} {projectId}</div>
-                <div>{tr('Database:')} {databaseId}</div>
+                <div>{tr('Project:')} {cloudStatus?.projectId || 'truck-dispatch-system-c0f8e'}</div>
+                <div>{tr('Database:')} {cloudStatus?.databaseId || 'sahan-xamuul-trucking-system'}</div>
               </div>
             </div>
 
             <div className="xl:col-span-8 rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs overflow-hidden">
               <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                      {firebaseUser
-                        ? tr('Google Cloud Session Connected')
-                        : tr('Cloud Sync Disconnected')}
+                      {cloudStatus?.connected
+                        ? tr('Server-Side Firestore Sync Connected')
+                        : cloudStatus?.permissionDenied
+                          ? tr('Firestore IAM Access Required')
+                          : cloudLoading
+                            ? tr('Checking Cloud Firestore...')
+                            : tr('Cloud Firestore Standby')}
                     </span>
-                    {firebaseUser ? (
+                    {cloudStatus?.connected ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>{tr('Active')}</span>
+                      </span>
+                    ) : cloudStatus?.permissionDenied ? (
+                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
+                        <AlertCircle className="h-3.5 w-3.5" />
+                        <span>{tr('IAM Setup Needed')}</span>
                       </span>
                     ) : (
                       <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
@@ -1400,128 +1557,70 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       </span>
                     )}
                   </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
-                    {firebaseUser ? (
-                      <>
-                        {tr('Signed in as')}{' '}
-                        <span dir="ltr" className="font-medium text-slate-700 dark:text-slate-200">
-                          {firebaseUser.email || firebaseUser.uid}
-                        </span>
-                        {lastSync
-                          ? tr(' · Last synced {0}', new Date(lastSync.syncedAt).toLocaleTimeString(locale))
-                          : tr(' · Ready to push workspace')}
-                      </>
+                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                    {cloudStatus?.connected ? (
+                      cloudStatus.lastSyncedAt
+                        ? tr('Automatic server mirroring active · Last synced {0}', new Date(cloudStatus.lastSyncedAt).toLocaleTimeString(locale))
+                        : tr('Automatic server mirroring active across all 15 collections.')
+                    ) : cloudStatus?.permissionDenied ? (
+                      tr('Grant the roles/datastore.user IAM role on project {0} to enable direct server writes.', cloudStatus.projectId)
                     ) : (
-                      tr('Connect a Google account to enable real-time Cloud Firestore mirroring.')
+                      tr('Backend saves every page directly to its own Firestore collection without Google Auth.')
                     )}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {firebaseUser ? (
-                    <>
-                      <button
-                        type="button"
-                        disabled={syncing}
-                        onClick={() => {
-                          setFeedback(null);
-                          void pushWorkspaceToCloud({
-                            shipments,
-                            vehicles,
-                            loadRequests,
-                            inventory,
-                            epods,
-                            settings,
-                          })
-                            .then((summary) =>
-                              setFeedback({
-                                tone: 'success',
-                                text: tr(
-                                  'Synced to Firestore: {0} shipments, {1} vehicles, {2} load requests, {3} SKUs, {4} ePODs.',
-                                  summary.shipments,
-                                  summary.vehicles,
-                                  summary.loadRequests,
-                                  summary.inventory,
-                                  summary.epods
-                                ),
-                              })
-                            )
-                            .catch((err) =>
-                              setFeedback({
-                                tone: 'error',
-                                text:
-                                  err instanceof Error ? err.message : tr('Firestore sync failed.'),
-                              })
-                            );
-                        }}
-                        className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-3.5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <CloudUpload className="h-3.5 w-3.5" />
-                        <span>{syncing ? tr('Syncing...') : tr('Sync Workspace')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void signOutFirebase().then(() =>
-                            setFeedback({
-                              tone: 'success',
-                              text: tr('Disconnected Google / Firebase Auth session.'),
-                            })
-                          );
-                        }}
-                        className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                      >
-                        <LogOut className="h-3.5 w-3.5" />
-                        <span>{tr('Disconnect')}</span>
-                      </button>
-                    </>
-                  ) : (
+                  <button
+                    type="button"
+                    disabled={cloudLoading || cloudSyncing}
+                    onClick={() => void loadCloudStatus()}
+                    className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <RefreshCw className={`h-3.5 w-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+                    <span>{tr('Refresh')}</span>
+                  </button>
+                  {canBackupsWrite && (
                     <button
                       type="button"
-                      disabled={busy}
-                      onClick={() => {
-                        setFeedback(null);
-                        void signInWithGoogle(locale)
-                          .then((fbUser) =>
-                            setFeedback({
-                              tone: 'success',
-                              text: tr(
-                                'Connected Firebase Google account: {0}.',
-                                fbUser.email || fbUser.uid
-                              ),
-                            })
-                          )
-                          .catch((err) =>
-                            setFeedback({
-                              tone: 'error',
-                              text:
-                                err instanceof Error ? err.message : tr('Google sign-in failed.'),
-                            })
-                          );
-                      }}
-                      className="h-9 inline-flex items-center gap-2 rounded-lg bg-[#0F4C81] px-4 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                      disabled={cloudSyncing}
+                      onClick={() => void handleServerCloudSync()}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-3.5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      <Cloud className="h-3.5 w-3.5" />
-                      <span>{tr('Connect Google Account')}</span>
+                      <CloudUpload className="h-3.5 w-3.5" />
+                      <span>{cloudSyncing ? tr('Syncing...') : tr('Sync All Collections')}</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              {firebaseUser && (
-                <div className="border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-2 sm:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x rtl:divide-x-reverse divide-slate-200/80 dark:divide-slate-800/80 bg-slate-50/60 dark:bg-slate-950/40">
-                  {cloudMetrics.map((metric) => (
-                    <div key={metric.label} className="px-4 py-3">
-                      <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        {metric.label}
-                      </p>
-                      <p dir="ltr" className="mt-0.5 font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100 text-start">
-                        {metric.value}
-                      </p>
-                    </div>
-                  ))}
+              {cloudStatus?.error && !cloudStatus.connected && (
+                <div className="mx-5 mb-4 rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>{cloudStatus.error}</span>
                 </div>
               )}
+
+              <div className="border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 bg-slate-50/60 dark:bg-slate-950/40">
+                {cloudMetrics.map((metric) => (
+                  <div
+                    key={metric.path}
+                    className="px-3.5 py-3 border-b border-e border-slate-200/70 dark:border-slate-800/70"
+                  >
+                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
+                      {metric.label}
+                    </p>
+                    <div className="mt-1 flex items-baseline justify-between gap-1.5">
+                      <p dir="ltr" className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100 text-start">
+                        {cloudStatus?.connected ? metric.value : metric.local}
+                      </p>
+                      <span dir="ltr" className="font-mono text-[10px] text-slate-400 dark:text-slate-500 truncate">
+                        {metric.path}
+                      </span>
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </section>
 
@@ -1889,74 +1988,151 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         title={tr('Edit My Profile & Credentials')}
         subtitle={tr('Account @{0} · {1}', user.username, user.roleName)}
         icon={<UserCheck className="h-4 w-4" />}
-        size="md"
+        size="sm"
       >
         <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
-          <div>
-            <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {tr('Full Name')}
-            </label>
-            <input
-              type="text"
-              required
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
-            />
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="space-y-3">
             <div>
-              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              <label
+                htmlFor="profile-fullname"
+                className="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5"
+              >
+                {tr('Full Name')}
+              </label>
+              <input
+                id="profile-fullname"
+                type="text"
+                required
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                className="w-full h-10 rounded-xl border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/50 dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-950 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/15 focus:outline-none transition-all"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="profile-phone"
+                className="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5"
+              >
                 {tr('Phone')}
               </label>
-              <input
-                dir="ltr"
-                type="text"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
-              />
+              <div className="relative">
+                <Phone className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                <input
+                  id="profile-phone"
+                  dir="ltr"
+                  type="tel"
+                  value={phone}
+                  onChange={(e) => setPhone(e.target.value)}
+                  className="w-full h-10 rounded-xl border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/50 dark:bg-slate-950 ps-9 pe-3.5 font-mono text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-950 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/15 focus:outline-none transition-all"
+                />
+              </div>
             </div>
-            <div>
-              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-                {tr('Assigned Terminal')}
+          </div>
+
+          <div className="rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label
+                htmlFor="profile-new-password"
+                className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"
+              >
+                <KeyRound className="h-3.5 w-3.5 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]" />
+                <span>{tr('New Password')}</span>
+                <span className="font-normal text-[11px] text-slate-400 dark:text-slate-500">
+                  ({tr('Optional · min 8 chars')})
+                </span>
               </label>
-              <input
-                type="text"
-                value={terminal}
-                onChange={(e) => setTerminal(e.target.value)}
-                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
-              />
+              <button
+                type="button"
+                onClick={handleGeneratePassword}
+                className="h-7 inline-flex items-center gap-1.5 rounded-lg border border-[var(--brand-primary)]/25 dark:border-[var(--brand-dark-accent)]/30 bg-white dark:bg-slate-900 px-2.5 text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/10 active:scale-[0.98] transition-all cursor-pointer"
+              >
+                <Wand2 className="h-3 w-3" />
+                <span>{tr('Generate Password')}</span>
+              </button>
             </div>
+
+            <div className="relative">
+              <input
+                id="profile-new-password"
+                dir="ltr"
+                type={showNewPassword ? 'text' : 'password'}
+                minLength={8}
+                autoComplete="new-password"
+                value={newPassword}
+                onChange={(e) => {
+                  setNewPassword(e.target.value);
+                  setCopiedNewPassword(false);
+                }}
+                placeholder={tr('Leave blank to keep existing password')}
+                className={`w-full h-10 rounded-xl border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-950 ps-3.5 ${
+                  newPassword ? 'pe-20' : 'pe-10'
+                } font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/15 focus:outline-none transition-all`}
+              />
+              <div className="absolute end-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                {newPassword && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyNewPassword()}
+                    title={copiedNewPassword ? tr('Copied') : tr('Copy password')}
+                    aria-label={copiedNewPassword ? tr('Copied') : tr('Copy password')}
+                    className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer"
+                  >
+                    {copiedNewPassword ? (
+                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setShowNewPassword((prev) => !prev)}
+                  title={showNewPassword ? tr('Hide password') : tr('Show password')}
+                  aria-label={showNewPassword ? tr('Hide password') : tr('Show password')}
+                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer"
+                >
+                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
+            </div>
+
+            {passwordStrength && (
+              <div className="flex items-center justify-between gap-3 pt-0.5">
+                <div className="flex-1 grid grid-cols-4 gap-1">
+                  {[1, 2, 3, 4].map((step) => (
+                    <div
+                      key={step}
+                      className={`h-1 rounded-full transition-colors ${
+                        step <= passwordStrength.level
+                          ? passwordStrength.barClass
+                          : 'bg-slate-200 dark:bg-slate-800'
+                      }`}
+                    />
+                  ))}
+                </div>
+                <span className={`text-[11px] font-semibold ${passwordStrength.textClass}`}>
+                  {tr(passwordStrength.label)}
+                </span>
+              </div>
+            )}
           </div>
-          <div>
-            <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-              {tr('Change Password (optional, min 8 characters)')}
-            </label>
-            <input
-              dir="ltr"
-              type="password"
-              minLength={8}
-              value={newPassword}
-              onChange={(e) => setNewPassword(e.target.value)}
-              placeholder={tr('Leave blank to keep existing password')}
-              className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
-            />
-          </div>
+
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <button
               type="button"
               onClick={() => setShowProfileModal(false)}
-              className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              className="h-9.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
             >
               {tr('Cancel')}
             </button>
             <button
               type="submit"
               disabled={busy}
-              className="h-9 rounded-lg bg-[#0F4C81] px-5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 cursor-pointer"
+              className="h-9.5 inline-flex items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] px-5 text-xs font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
             >
-              {busy ? tr('Updating...') : tr('Update My Profile')}
+              <Save className="h-3.5 w-3.5" />
+              <span>{busy ? tr('Updating...') : tr('Update My Profile')}</span>
             </button>
           </div>
         </form>

@@ -60,6 +60,10 @@ import {
   saveDb,
   toPublicUser,
 } from './server/store.ts';
+import {
+  getFirestoreCloudStatus,
+  syncDatabaseToFirestore,
+} from './server/firestoreAdmin.ts';
 
 interface AuthContext {
   user: SystemUser;
@@ -427,202 +431,6 @@ app.post('/api/auth/login', (req, res) => {
     roles: db.roles,
     settings: db.settings,
   });
-});
-
-// Cryptographic Firebase ID Token verification via Google's official public X.509 certs (no IAM required)
-let cachedFirebaseCerts: { certs: Record<string, string>; expiresAt: number } | null = null;
-
-async function getGoogleSecureTokenCerts(): Promise<Record<string, string>> {
-  if (cachedFirebaseCerts && cachedFirebaseCerts.expiresAt > Date.now()) {
-    return cachedFirebaseCerts.certs;
-  }
-  const resp = await fetch(
-    'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com'
-  );
-  if (!resp.ok) {
-    throw new Error('Unable to fetch Firebase public signing certificates.');
-  }
-  const certs = (await resp.json()) as Record<string, string>;
-  const cc = resp.headers.get('cache-control') || '';
-  const maxAgeMatch = cc.match(/max-age=(\d+)/);
-  const maxAgeSec = maxAgeMatch ? Number(maxAgeMatch[1]) : 3600;
-  cachedFirebaseCerts = {
-    certs,
-    expiresAt: Date.now() + Math.max(60, maxAgeSec) * 1000,
-  };
-  return certs;
-}
-
-async function verifyFirebaseIdToken(
-  idToken: string,
-  expectedProjectId: string
-): Promise<{ uid: string; email: string; name: string; emailVerified: boolean }> {
-  const parts = idToken.split('.');
-  if (parts.length !== 3) {
-    throw new Error('Invalid Firebase ID token format.');
-  }
-  const [headerB64, payloadB64, signatureB64] = parts;
-  const header = JSON.parse(Buffer.from(headerB64, 'base64url').toString('utf8')) as {
-    alg?: string;
-    kid?: string;
-  };
-  if (header.alg !== 'RS256' || !header.kid) {
-    throw new Error('Unsupported Firebase token signing algorithm.');
-  }
-  const certs = await getGoogleSecureTokenCerts();
-  const pem = certs[header.kid];
-  if (!pem) {
-    throw new Error('Unknown Firebase token signing key.');
-  }
-  const verifier = crypto.createVerify('RSA-SHA256');
-  verifier.update(`${headerB64}.${payloadB64}`);
-  verifier.end();
-  const signature = Buffer.from(signatureB64, 'base64url');
-  if (!verifier.verify(pem, signature)) {
-    throw new Error('Firebase ID token signature verification failed.');
-  }
-  const payload = JSON.parse(Buffer.from(payloadB64, 'base64url').toString('utf8')) as {
-    iss?: string;
-    aud?: string;
-    sub?: string;
-    exp?: number;
-    iat?: number;
-    email?: string;
-    email_verified?: boolean;
-    name?: string;
-  };
-  const nowSec = Math.floor(Date.now() / 1000);
-  if (payload.aud !== expectedProjectId) {
-    throw new Error('Firebase token project audience mismatch.');
-  }
-  if (payload.iss !== `https://securetoken.google.com/${expectedProjectId}`) {
-    throw new Error('Firebase token issuer mismatch.');
-  }
-  if (!payload.sub || !payload.exp || payload.exp <= nowSec) {
-    throw new Error('Firebase token has expired.');
-  }
-  if (payload.iat && payload.iat > nowSec + 300) {
-    throw new Error('Firebase token issued-at timestamp is invalid.');
-  }
-  if (!payload.email || payload.email_verified !== true) {
-    throw new Error('A verified Google email address is required.');
-  }
-  return {
-    uid: payload.sub,
-    email: payload.email.toLowerCase(),
-    name: payload.name || payload.email.split('@')[0],
-    emailVerified: true,
-  };
-}
-
-app.post('/api/auth/firebase-session', async (req, res) => {
-  try {
-    const { idToken } = req.body as { idToken?: string };
-    if (!idToken || typeof idToken !== 'string') {
-      res.status(400).json({ error: 'Firebase ID token is required.' });
-      return;
-    }
-
-    const fs = await import('fs');
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (!fs.existsSync(configPath)) {
-      res.status(503).json({ error: 'Firebase configuration is not present on the server.' });
-      return;
-    }
-    const fbConfig = JSON.parse(fs.readFileSync(configPath, 'utf8')) as { projectId?: string };
-    if (!fbConfig.projectId) {
-      res.status(503).json({ error: 'Invalid Firebase project configuration.' });
-      return;
-    }
-
-    const verified = await verifyFirebaseIdToken(idToken, fbConfig.projectId);
-    const db = loadDb();
-    const now = new Date().toISOString();
-
-    let existingUser = db.users.find((u) => u.email.toLowerCase() === verified.email);
-    const isBootstrapAdminEmail = verified.email === 'meta.mainacount@gmail.com';
-    let activeUser: SystemUser;
-
-    if (!existingUser) {
-      const hasSuperAdmin = db.users.some((u) => u.roleId === 'role-super-admin');
-      const roleId =
-        !hasSuperAdmin || isBootstrapAdminEmail ? 'role-super-admin' : 'role-lead-dispatcher';
-      const assignedRole = db.roles.find((r) => r.id === roleId) ?? db.roles[0];
-      const baseUsername =
-        verified.email
-          .split('@')[0]
-          .replace(/[^a-zA-Z0-9._-]/g, '')
-          .toLowerCase()
-          .slice(0, 24) || 'operator';
-      let username = baseUsername;
-      let suffix = 1;
-      while (db.users.some((u) => u.username.toLowerCase() === username)) {
-        username = `${baseUsername}${suffix++}`;
-      }
-      activeUser = {
-        id: `usr-fb-${verified.uid.slice(0, 12)}`,
-        username,
-        email: verified.email,
-        fullName: verified.name,
-        phone: '+252 61 000 0000',
-        roleId: assignedRole.id,
-        roleName: assignedRole.name,
-        status: 'Active',
-        terminal: 'Muqdisho Port HQ',
-        region: 'Banaadir',
-        passwordHash: hashPassword(crypto.randomBytes(24).toString('hex')),
-        passkeys: [],
-        lastLoginAt: now,
-        createdAt: now,
-        updatedAt: now,
-      };
-      db.users.push(activeUser);
-      if (assignedRole.id === 'role-super-admin') {
-        db.meta.bootstrapped = true;
-      }
-    } else {
-      if (existingUser.status !== 'Active') {
-        res
-          .status(403)
-          .json({ error: `Account is currently ${existingUser.status}. Contact an administrator.` });
-        return;
-      }
-      existingUser.lastLoginAt = now;
-      existingUser.updatedAt = now;
-      activeUser = existingUser;
-    }
-
-    const role = db.roles.find((r) => r.id === activeUser.roleId) ?? db.roles[0];
-    appendAuditLog(db, {
-      actionType: 'LOGIN',
-      status: 'Success',
-      actorId: activeUser.id,
-      actorName: activeUser.fullName,
-      actorRole: role.name,
-      resource: 'auth/firebase-google',
-      summary: `Verified Firebase Google login succeeded for ${verified.email}.`,
-      ipAddress: getClientIp(req),
-      deviceInfo: getDeviceInfo(req),
-    });
-    saveDb(db);
-
-    const token = signSessionToken({
-      uid: activeUser.id,
-      username: activeUser.username,
-      roleId: activeUser.roleId,
-    });
-    res.json({
-      token,
-      user: toPublicUser(activeUser),
-      role,
-      roles: db.roles,
-      settings: db.settings,
-    });
-  } catch (err) {
-    res.status(401).json({
-      error: err instanceof Error ? err.message : 'Firebase Google authentication failed.',
-    });
-  }
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
@@ -2616,11 +2424,53 @@ setInterval(() => {
 }, 6 * 60 * 60 * 1000).unref();
 
 // ============================================================================
+// SERVER-SIDE CLOUD FIRESTORE SYNC (ALL 15 PAGE COLLECTIONS — NO GOOGLE AUTH)
+// ============================================================================
+
+app.get('/api/cloud/status', requireAuth, async (req: AuthedRequest, res) => {
+  const perms = req.auth!.effectiveRole.permissions;
+  if (
+    !hasPermission(perms, 'settings', 'general', 'read') &&
+    !hasPermission(perms, 'settings', 'backups', 'read')
+  ) {
+    res.status(403).json({ error: 'Insufficient permissions to view Cloud Firestore status.' });
+    return;
+  }
+  const db = loadDb();
+  const status = await getFirestoreCloudStatus(db);
+  res.json(status);
+});
+
+app.post('/api/cloud/sync', requirePermission('settings', 'backups', 'write'), async (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const result = await syncDatabaseToFirestore(db, { force: true });
+  if (result.status.connected) {
+    appendAuditLog(db, {
+      actionType: 'SYSTEM',
+      status: 'Success',
+      actorId: user.id,
+      actorName: user.fullName,
+      actorRole: effectiveRole.name,
+      resource: `firestore/${result.status.databaseId}`,
+      summary: `Synchronized ${result.collectionsSynced} Firestore collections (${result.writtenDocs} documents written) to ${result.status.databaseId}.`,
+      ipAddress: getClientIp(req),
+      deviceInfo: getDeviceInfo(req),
+    });
+    saveDb(db);
+  }
+  res.json(result);
+});
+
+// ============================================================================
 // VITE MIDDLEWARE (DEV) OR STATIC BUILD (PROD)
 // ============================================================================
 
 async function startServer(): Promise<void> {
-  loadDb();
+  const bootDb = loadDb();
+  void syncDatabaseToFirestore(bootDb, { force: false }).catch(() => {
+    // Non-blocking startup mirror; status reported in Settings -> Cloud & Backups
+  });
   const isProd = process.env.NODE_ENV === 'production';
   const httpServer = http.createServer(app);
 

@@ -988,9 +988,17 @@ export const AR_PHRASES: Record<string, string> = {
   'Enable automated daily JSON backup snapshots with SHA-256 verification':
     'تفعيل النسخ الاحتياطي اليومي التلقائي بصيغة JSON مع تحقق SHA-256',
   'Cloud Shipments': 'الشحنات السحابية',
+  'Cloud Customers': 'العملاء السحابية',
   'Cloud Vehicles': 'المركبات السحابية',
   'Load Requests': 'طلبات الأحمال',
   'Verified ePODs': 'إيصالات ePOD الموثقة',
+  'Analytics KPIs': 'مؤشرات التحليلات',
+  'Alert Rules': 'قواعد التنبيه',
+  'RBAC Roles': 'أدوار الصلاحيات',
+  'Action History': 'سجل الإجراءات',
+  'Audit Logs': 'سجلات التدقيق',
+  'Cloud Backups': 'النسخ السحابية',
+  'Org Settings': 'إعدادات المؤسسة',
   'Organization default language updated to {0}.': 'تم تحديث اللغة الافتراضية للمؤسسة إلى {0}.',
   'Unable to update default language.': 'تعذر تحديث اللغة الافتراضية.',
   'Appearance reset to Light theme, Ocean Navy, and {0}.':
@@ -1075,6 +1083,8 @@ export const AR_PHRASES: Record<string, string> = {
   'Firebase Cloud Firestore Sync': 'مزامنة سحابة Firebase Firestore',
   'Synchronize operational shipments, fleet records, load requests, inventory SKUs, and verified ePODs to Cloud Firestore via Google Auth.':
     'مزامنة الشحنات وسجلات الأسطول وطلبات الأحمال وأصناف المخزون وإيصالات ePOD مع Cloud Firestore عبر Google Auth.',
+  'Automatically mirrors all 9 platform pages—shipments, customers, loads, fleet, ePODs, inventory, analytics, alerts, roles, history, audits, and settings—to Cloud Firestore.':
+    'نسخ متطابق تلقائي لجميع صفحات المنصة التسع—الشحنات والعملاء والطلبات والأسطول وePOD والمخزون والتحليلات والتنبيهات والأدوار والسجل والتدقيق والإعدادات—إلى Cloud Firestore.',
   'Project:': 'المشروع:',
   'Database:': 'قاعدة البيانات:',
   'Google Cloud Session Connected': 'جلسة سحابة Google متصلة',
@@ -1087,6 +1097,8 @@ export const AR_PHRASES: Record<string, string> = {
     'اربط حساب Google لتفعيل النسخ المتطابق الفوري إلى Cloud Firestore.',
   'Synced to Firestore: {0} shipments, {1} vehicles, {2} load requests, {3} SKUs, {4} ePODs.':
     'تمت المزامنة مع Firestore: {0} شحنة، {1} مركبة، {2} طلب حمل، {3} صنف مخزون، {4} إيصال ePOD.',
+  'Synced {0} Firestore collections across all pages ({1} documents written).':
+    'تمت مزامنة {0} مجموعة Firestore عبر جميع الصفحات ({1} مستندًا محدّثًا).',
   'Firestore sync failed.': 'فشلت مزامنة Firestore.',
   'Sync Workspace': 'مزامنة مساحة العمل',
   'Disconnected Google / Firebase Auth session.': 'تم فصل جلسة Google / Firebase Auth.',
@@ -1329,4 +1341,31 @@ export const AR_PHRASES: Record<string, string> = {
   'Offline Mode — Showing last saved shipment telemetry.': 'وضع عدم الاتصال — عرض آخر بيانات تتبع محفوظة للشحنة.',
   'Unable to locate tracking record while offline.': 'تعذر العثور على سجل التتبع أثناء عدم الاتصال.',
   'You are currently offline. Connect to the internet to sign in.': 'أنت حاليًا غير متصل بالإنترنت. يرجى الاتصال لتسجيل الدخول.',
+  'Create your Super Admin account to initialize the workspace.':
+    'أنشئ حساب المسؤول الأعلى لتهيئة مساحة العمل.',
+  'Direct Cloud Firestore Database': 'قاعدة بيانات Cloud Firestore المباشرة',
+  'Automatically mirrors all 9 platform pages into 15 dedicated Cloud Firestore collections directly from the backend—no Google sign-in required.':
+    'نسخ متطابق تلقائي لجميع صفحات المنصة التسع في 15 مجموعة Cloud Firestore مخصصة مباشرة من الخادم دون الحاجة لتسجيل الدخول عبر Google.',
+  'Server-Side Firestore Sync Connected': 'مزامنة Firestore من الخادم متصلة',
+  'Firestore IAM Access Required': 'يلزم منح صلاحية IAM لـ Firestore',
+  'Checking Cloud Firestore...': 'جارٍ فحص Cloud Firestore...',
+  'Cloud Firestore Standby': 'Cloud Firestore في وضع الاستعداد',
+  'IAM Setup Needed': 'يلزم إعداد IAM',
+  'Automatic server mirroring active · Last synced {0}':
+    'النسخ التلقائي من الخادم نشط · آخر مزامنة {0}',
+  'Automatic server mirroring active across all 15 collections.':
+    'النسخ التلقائي من الخادم نشط عبر جميع المجموعات الـ 15.',
+  'Grant the roles/datastore.user IAM role on project {0} to enable direct server writes.':
+    'امنح دور IAM roles/datastore.user في المشروع {0} لتفعيل الكتابة المباشرة من الخادم.',
+  'Backend saves every page directly to its own Firestore collection without Google Auth.':
+    'يحفظ الخادم كل صفحة مباشرة في مجموعتها الخاصة داخل Firestore دون مصادقة Google.',
+  'Sync All Collections': 'مزامنة جميع المجموعات',
+  'New Password': 'كلمة مرور جديدة',
+  'Optional · min 8 chars': 'اختياري · 8 أحرف على الأقل',
+  'Generate Password': 'توليد كلمة مرور',
+  'Copy password': 'نسخ كلمة المرور',
+  'Weak': 'ضعيفة',
+  'Fair': 'متوسطة',
+  'Good': 'جيدة',
+  'Strong': 'قوية',
 };

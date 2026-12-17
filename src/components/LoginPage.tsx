@@ -18,7 +18,6 @@ import type {
 } from '../types/logistics.ts';
 import { apiRequest } from '../lib/api.ts';
 import { tr, translate } from '../lib/i18n.ts';
-import { useFirebase } from '../context/FirebaseProvider.tsx';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { BrandLogo } from './BrandLogo.tsx';
 import { LiquidGlassUtilityGroup } from './LiquidGlassUtilityGroup.tsx';
@@ -53,7 +52,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   onAuthenticated,
   onOpenPublicTracking,
 }) => {
-  const { signInWithGoogle } = useFirebase();
   const isOnline = useOnlineStatus();
 
   const [tab, setTab] = useState<'password' | 'passkey'>('password');
@@ -150,28 +148,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
   };
 
-  const handleGoogleSignIn = async () => {
-    setError(null);
-    if (!isOnline) {
-      setError(tr(locale, 'You are currently offline. Connect to the internet to sign in.'));
-      return;
-    }
-    setBusy(true);
-    try {
-      const fbUser = await signInWithGoogle(locale);
-      const idToken = await fbUser.getIdToken();
-      const data = await apiRequest<AuthPayload>('/api/auth/firebase-session', {
-        method: 'POST',
-        body: JSON.stringify({ idToken }),
-      });
-      onAuthenticated(data);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : tr(locale, 'Google sign-in cancelled or failed.'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const showBootstrapForm = !bootstrapped && setupMode;
 
   return (
@@ -243,7 +219,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   {translate(locale, 'welcome_back')}
                 </h1>
                 <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {tr(locale, 'Create your local Super Admin account or sign in instantly with Google (Firebase Auth).')}
+                  {tr(locale, 'Create your Super Admin account to initialize the workspace.')}
                 </p>
 
                 <form onSubmit={handleBootstrap} className="mt-3.5 space-y-2.5">
@@ -335,34 +311,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </button>
                 </form>
 
-                <div className="mt-3 pt-3 border-t border-slate-900/10 dark:border-white/[0.10] space-y-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleGoogleSignIn()}
-                    className="w-full h-9.5 inline-flex items-center justify-center gap-2 rounded-xl border border-white/85 dark:border-white/[0.16] bg-white/70 dark:bg-white/[0.08] bg-gradient-to-b from-white/85 to-white/55 dark:from-white/[0.12] dark:to-white/[0.04] backdrop-blur-md px-4 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-[0_4px_14px_-4px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.92)] dark:shadow-[0_6px_18px_-4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-white/95 dark:hover:bg-white/[0.14] active:scale-[0.985] transition-all duration-150 cursor-pointer"
-                  >
-                    <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.29A7.18 7.18 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28a12 12 0 0 0 0 10.78l4-3.1Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1c.95-2.84 3.6-4.96 6.72-4.96Z"
-                      />
-                    </svg>
-                    <span>{tr(locale, 'Continue with Google (Firebase)')}</span>
-                  </button>
-
+                <div className="mt-3 pt-3 border-t border-slate-900/10 dark:border-white/[0.10]">
                   <button
                     type="button"
                     onClick={() => setSetupMode(false)}
@@ -513,36 +462,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </div>
                 )}
 
-                {/* Firebase Google Sign-In Option */}
-                <div className="mt-3.5 pt-3.5 border-t border-slate-900/10 dark:border-white/[0.10] space-y-2">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void handleGoogleSignIn()}
-                    className="w-full h-9.5 inline-flex items-center justify-center gap-2 rounded-xl border border-white/85 dark:border-white/[0.16] bg-white/70 dark:bg-white/[0.08] bg-gradient-to-b from-white/85 to-white/55 dark:from-white/[0.12] dark:to-white/[0.04] backdrop-blur-md px-4 text-xs font-semibold text-slate-800 dark:text-slate-100 shadow-[0_4px_14px_-4px_rgba(15,23,42,0.08),inset_0_1px_0_rgba(255,255,255,0.92)] dark:shadow-[0_6px_18px_-4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.16)] hover:bg-white/95 dark:hover:bg-white/[0.14] active:scale-[0.985] transition-all duration-150 cursor-pointer"
-                  >
-                    <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#4285F4"
-                        d="M23.49 12.27c0-.79-.07-1.54-.2-2.27H12v4.3h6.44a5.5 5.5 0 0 1-2.39 3.61v3h3.87c2.26-2.08 3.57-5.15 3.57-8.64Z"
-                      />
-                      <path
-                        fill="#34A853"
-                        d="M12 24c3.24 0 5.95-1.07 7.93-2.91l-3.87-3c-1.07.72-2.44 1.15-4.06 1.15-3.12 0-5.77-2.11-6.72-4.95H1.28v3.1A12 12 0 0 0 12 24Z"
-                      />
-                      <path
-                        fill="#FBBC05"
-                        d="M5.28 14.29A7.18 7.18 0 0 1 4.9 12c0-.79.14-1.56.38-2.29v-3.1H1.28a12 12 0 0 0 0 10.78l4-3.1Z"
-                      />
-                      <path
-                        fill="#EA4335"
-                        d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.28 6.61l4 3.1c.95-2.84 3.6-4.96 6.72-4.96Z"
-                      />
-                    </svg>
-                    <span>{tr(locale, 'Continue with Google (Firebase)')}</span>
-                  </button>
-
-                  {!bootstrapped && (
+                {!bootstrapped && (
+                  <div className="mt-3.5 pt-3.5 border-t border-slate-900/10 dark:border-white/[0.10]">
                     <button
                       type="button"
                       onClick={() => setSetupMode(true)}
@@ -550,8 +471,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     >
                       {tr(locale, 'First time here? Create Super Admin account')}
                     </button>
-                  )}
-                </div>
+                  </div>
+                )}
               </div>
             )}
           </div>

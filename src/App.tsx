@@ -57,7 +57,6 @@ import { OfflineIndicator } from './components/PWAInstallButton.tsx';
 import { PublicTrackingPortal } from './components/PublicTrackingPortal.tsx';
 import { SettingsPage } from './components/SettingsPage.tsx';
 import { SystemManagementConsole } from './components/SystemManagementConsole.tsx';
-import { useFirebase } from './context/FirebaseProvider.tsx';
 
 interface AnalyticsPayload {
   kpis: {
@@ -82,7 +81,6 @@ interface AnalyticsPayload {
 
 export default function App() {
   const isOnline = useOnlineStatus();
-  const { signOutFirebase } = useFirebase();
 
   // Check initial URL for ?track=SOM-2026-XXXX
   const initialTrack = useMemo(() => {
@@ -479,7 +477,6 @@ export default function App() {
     setActualRole(null);
     setEffectiveRole(null);
     void clearOfflineWorkspaceSnapshots();
-    void signOutFirebase().catch(() => {});
   };
 
   // Public Tracking Portal View (no login required)
@@ -709,11 +706,6 @@ export default function App() {
               themeMode={themeMode}
               systemPrefersDark={systemPrefersDark}
               systemColor={systemColor}
-              shipments={shipments}
-              vehicles={vehicles}
-              loadRequests={loadRequests}
-              inventory={inventory}
-              epods={epods}
               onChangeLocale={setLocale}
               onChangeThemeMode={setThemeMode}
               onChangeSystemColor={setSystemColor}
