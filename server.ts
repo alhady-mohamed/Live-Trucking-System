@@ -1118,7 +1118,7 @@ app.post('/api/vehicles', requirePermission('fleet', 'registry', 'write'), (req:
     vehicleType: vType,
     capacityKg: Number(body.capacityKg) || VEHICLE_DEFAULT_CAPACITY[vType],
     driverName: body.driverName.trim(),
-    driverPhone: body.driverPhone?.trim() || '+252 61 500 0000',
+    driverPhone: body.driverPhone?.trim() || '+252 63 500 0000',
     carrierName: body.carrierName?.trim() || db.settings.companyName,
     homeHub: getHubByName(body.homeHub || 'Muqdisho').name,
     currentHub: getHubByName(body.currentHub || body.homeHub || 'Muqdisho').name,

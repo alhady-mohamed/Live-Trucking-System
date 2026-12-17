@@ -1235,7 +1235,7 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                 dir="ltr"
                 value={newPhone}
                 onChange={(e) => setNewPhone(e.target.value)}
-                placeholder="+252 61..."
+                placeholder="+252 63..."
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
             </div>

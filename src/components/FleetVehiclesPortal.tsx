@@ -70,7 +70,7 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
   const [trailerNumber, setTrailerNumber] = useState('');
   const [vehicleType, setVehicleType] = useState<VehicleType>('Xamuul Weyn 20T');
   const [driverName, setDriverName] = useState('');
-  const [driverPhone, setDriverPhone] = useState('+252 61 ');
+  const [driverPhone, setDriverPhone] = useState('+252 63 ');
   const [carrierName, setCarrierName] = useState('Sahan Express Fleet');
   const [homeHub, setHomeHub] = useState('Muqdisho');
 
@@ -700,7 +700,7 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                 dir="ltr"
                 value={driverPhone}
                 onChange={(e) => setDriverPhone(e.target.value)}
-                placeholder="+252 61..."
+                placeholder="+252 63..."
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
             </div>

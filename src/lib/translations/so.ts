@@ -247,8 +247,8 @@ export const SO_PHRASES: Record<string, string> = {
   'Awaiting Final Delivery': 'Sugaya Gaarsiinta Ugu Dambeysa',
   'Driver will capture recipient signature upon arrival at destination hub.':
     'Darawalku wuxuu qaadi doonaa saxiixa qofka wax lagu wareejiyay marka la gaaro xarunta.',
-  'Need support? Corridor Dispatch Hotline: +252 61 500 0000':
-    'Ma u baahan tahay caawimo? Khadka Degdegga ee Dirista: +252 61 500 0000',
+  'Need support? Corridor Dispatch Hotline: +252 63 500 0000':
+    'Ma u baahan tahay caawimo? Khadka Degdegga ee Dirista: +252 63 500 0000',
 
   // Live Telemetry Map & Workspace
   'Google Maps': 'Google Maps',

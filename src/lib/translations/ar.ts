@@ -247,8 +247,8 @@ export const AR_PHRASES: Record<string, string> = {
   'Awaiting Final Delivery': 'بانتظار التسليم النهائي',
   'Driver will capture recipient signature upon arrival at destination hub.':
     'سيقوم السائق بالتقاط توقيع المستلم عند الوصول إلى مركز الوجهة.',
-  'Need support? Corridor Dispatch Hotline: +252 61 500 0000':
-    'هل تحتاج إلى مساعدة؟ الخط الساخن لمركز الإرسال: ‎+252 61 500 0000',
+  'Need support? Corridor Dispatch Hotline: +252 63 500 0000':
+    'هل تحتاج إلى مساعدة؟ الخط الساخن لمركز الإرسال: ‎+252 63 500 0000',
 
   // Live Telemetry Map & Workspace
   'Google Maps': 'خرائط Google',

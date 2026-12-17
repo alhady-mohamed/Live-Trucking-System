@@ -470,7 +470,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     setUUsername('');
     setUFullName('');
     setUEmail('');
-    setUPhone('+252 61 ');
+    setUPhone('+252 63 ');
     setURoleId(roles[2]?.id || roles[0]?.id || '');
     setUTerminal('Muqdisho Port HQ');
     setURegion('Banaadir');
@@ -2500,7 +2500,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         type="tel"
                         value={uPhone}
                         onChange={(e) => setUPhone(e.target.value)}
-                        placeholder="+252 61 500 0000"
+                        placeholder="+252 63 500 0000"
                         className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
                       />
                     </div>

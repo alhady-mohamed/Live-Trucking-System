@@ -51,7 +51,7 @@ export const DIRTY_DOZEN_CASES: SecurityTestCase[] = [
       registrationCode: 'REG-2026-009',
       contactName: 'Ali Farah',
       contactEmail: 'ali@horntrading.so',
-      contactPhone: '+252615000111',
+      contactPhone: '+252635000111',
       city: 'Muqdisho',
       industry: 'Import / Export',
       verified: false,
