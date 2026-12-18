@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
 import {
+  AlertCircle,
   ArrowRight,
   Eye,
   EyeOff,
+  Loader2,
   Lock,
   Package,
   ShieldCheck,
+  User,
 } from 'lucide-react';
 import type {
   LocaleCode,
@@ -168,175 +171,204 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
       {/* Centered Split Liquid Glass Authentication Card */}
       <main className="relative z-10 flex-1 flex items-center justify-center p-4 sm:p-6">
-        <div className="relative w-full max-w-[960px] grid md:grid-cols-2 items-stretch rounded-3xl overflow-hidden border border-white/85 dark:border-white/[0.16] bg-white/45 dark:bg-slate-900/45 bg-gradient-to-br from-white/75 via-white/45 to-slate-100/45 dark:from-white/[0.09] dark:via-white/[0.03] dark:to-slate-950/65 backdrop-blur-2xl backdrop-saturate-[1.9] ring-1 ring-slate-900/[0.06] dark:ring-white/[0.07] shadow-[0_32px_80px_-18px_rgba(15,35,66,0.24),0_8px_24px_-6px_rgba(15,35,66,0.08),inset_0_1.5px_0_rgba(255,255,255,0.95),inset_0_-1px_0_rgba(255,255,255,0.35)] dark:shadow-[0_36px_84px_-16px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.22)]">
-          {/* Top Liquid Glass Specular Rim */}
+        <div className="relative w-full max-w-[960px] grid md:grid-cols-2 items-stretch gap-2 md:gap-3 rounded-[28px] p-2.5 sm:p-3.5 border border-white/90 dark:border-white/[0.14] bg-white/85 dark:bg-[#0D1526]/85 backdrop-blur-2xl backdrop-saturate-[1.8] ring-1 ring-slate-900/[0.06] dark:ring-white/[0.07] shadow-[0_32px_80px_-18px_rgba(15,35,66,0.22),0_8px_24px_-6px_rgba(15,35,66,0.08),inset_0_1.5px_0_rgba(255,255,255,0.95)] dark:shadow-[0_36px_84px_-16px_rgba(0,0,0,0.78),inset_0_1px_0_rgba(255,255,255,0.18)]">
+          {/* Top Specular Rim */}
           <div
-            className="pointer-events-none absolute inset-x-10 top-0 z-20 h-px bg-gradient-to-r from-transparent via-white to-transparent dark:via-white/50"
+            className="pointer-events-none absolute inset-x-10 top-0 z-20 h-px bg-gradient-to-r from-transparent via-white to-transparent dark:via-white/40"
             aria-hidden="true"
           />
 
-          {/* Left Panel — Frosted Liquid Glass Auth Surface */}
-          <div className="relative bg-gradient-to-br from-white/55 via-[#DCE6F2]/40 to-[#CBD9EA]/35 dark:from-slate-900/60 dark:via-slate-900/45 dark:to-slate-950/75 md:border-e border-white/65 dark:border-white/[0.08] px-6 py-6 sm:px-8 sm:py-7 flex flex-col justify-center">
+          {/* Left Panel — Clean Auth Surface */}
+          <div className="relative px-5 py-7 sm:px-9 sm:py-10 flex flex-col justify-center">
             {showBootstrapForm ? (
-              <div>
-                <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] mb-1">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
-                  <span>{tr(locale, 'First-Run Workspace Setup')}</span>
+              <div className="w-full max-w-[384px] mx-auto">
+                <div className="text-center">
+                  <div className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] mb-2">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>{tr(locale, 'First-Run Workspace Setup')}</span>
+                  </div>
+                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
+                    {translate(locale, 'welcome_back')}
+                  </h1>
+                  <p className="mt-2 text-[13px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {tr(locale, 'Create your Super Admin account to initialize the workspace.')}
+                  </p>
                 </div>
-                <h1 className="font-display text-xl sm:text-[23px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight">
-                  {translate(locale, 'welcome_back')}
-                </h1>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {tr(locale, 'Create your Super Admin account to initialize the workspace.')}
-                </p>
 
-                <form onSubmit={handleBootstrap} className="mt-3.5 space-y-2.5">
-                  <div className="grid grid-cols-2 gap-2.5">
+                <form onSubmit={handleBootstrap} className="mt-6 space-y-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      <label htmlFor="bootstrap-fullname" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                         {tr(locale, 'Full Name')}
                       </label>
                       <input
+                        id="bootstrap-fullname"
                         type="text"
                         required
                         value={fullName}
                         onChange={(e) => setFullName(e.target.value)}
-                        className="w-full h-9 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      <label htmlFor="bootstrap-username" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                         {tr(locale, 'Username')}
                       </label>
                       <input
+                        id="bootstrap-username"
                         type="text"
                         required
                         value={identifier}
                         onChange={(e) => setIdentifier(e.target.value)}
                         placeholder="admin"
-                        className="w-full h-9 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
                       />
                     </div>
                   </div>
+
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    <label htmlFor="bootstrap-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                       {tr(locale, 'Work Email')}
                     </label>
                     <input
+                      id="bootstrap-email"
                       type="email"
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       dir="ltr"
-                      className="w-full h-9 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-xs text-slate-900 dark:text-white shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                      className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
                     />
                   </div>
-                  <div className="grid grid-cols-2 gap-2.5">
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      <label htmlFor="bootstrap-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                         {tr(locale, 'Password')}
                       </label>
                       <input
+                        id="bootstrap-password"
                         type="password"
                         required
                         minLength={8}
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder={tr(locale, 'Min 8 chars')}
-                        className="w-full h-9 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-xs text-slate-900 dark:text-white shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
                       />
                     </div>
                     <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                      <label htmlFor="bootstrap-confirm" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                         {tr(locale, 'Confirm')}
                       </label>
                       <input
+                        id="bootstrap-confirm"
                         type="password"
                         required
                         minLength={8}
                         value={confirmPassword}
                         onChange={(e) => setConfirmPassword(e.target.value)}
                         placeholder={tr(locale, 'Repeat')}
-                        className="w-full h-9 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-xs text-slate-900 dark:text-white shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
                       />
                     </div>
                   </div>
 
                   {error && (
-                    <p className="rounded-xl bg-rose-500/12 dark:bg-rose-950/60 backdrop-blur-md border border-rose-300/70 dark:border-rose-800/70 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
-                      {error}
-                    </p>
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/90 dark:border-rose-800/70 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
+                    >
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                      <span>{error}</span>
+                    </div>
                   )}
 
                   <button
                     type="submit"
                     disabled={busy}
-                    className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/25 px-4 text-xs font-semibold text-white shadow-[0_10px_24px_-6px_var(--brand-primary),inset_0_1px_0_rgba(255,255,255,0.38)] active:scale-[0.985] disabled:opacity-60 transition-all duration-150 cursor-pointer"
+                    className="mt-1 w-full h-11 group inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/20 px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(15,76,129,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] hover:shadow-[0_16px_28px_-8px_rgba(15,76,129,0.62),inset_0_1px_0_rgba(255,255,255,0.34)] active:scale-[0.985] disabled:opacity-60 disabled:cursor-not-allowed transition-all duration-150 cursor-pointer"
                   >
-                    <Lock className="h-3.5 w-3.5" />
+                    {busy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Lock className="h-4 w-4 opacity-90" />
+                    )}
                     <span>{busy ? tr(locale, 'Initializing...') : tr(locale, 'Create Admin & Sign In')}</span>
-                    <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
+                    {!busy && (
+                      <ArrowRight className="h-4 w-4 rtl:rotate-180 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform duration-150" />
+                    )}
                   </button>
                 </form>
 
-                <div className="mt-3 pt-3 border-t border-slate-900/10 dark:border-white/[0.10]">
+                <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-white/[0.10]">
                   <button
                     type="button"
                     onClick={() => setSetupMode(false)}
-                    className="w-full text-center text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer"
+                    className="w-full py-1 text-center text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors duration-150 cursor-pointer"
                   >
                     {tr(locale, 'Already have credentials? Switch to Sign In')}
                   </button>
                 </div>
               </div>
             ) : (
-              <div>
-                <h1 className="font-display text-xl sm:text-[23px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight">
-                  {translate(locale, 'welcome_back')}
-                </h1>
-                <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                  {tr(locale, 'Sign in with your username or work email to manage shipments and live fleet tracking.')}
-                </p>
+              <div className="w-full max-w-[360px] mx-auto py-1">
+                <div className="text-center">
+                  <h1 className="font-display text-[35px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
+                    {translate(locale, 'sign_in')}
+                  </h1>
+                  <p className="mt-2 text-[13px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-[310px] mx-auto">
+                    {tr(locale, 'Sign in with your username or work email to manage shipments and live fleet tracking.')}
+                  </p>
+                </div>
 
                 {envPasscodeActive && (
-                  <p className="mt-2.5 text-[11px] text-slate-700 dark:text-slate-200 rounded-xl border border-white/75 dark:border-white/[0.12] bg-white/55 dark:bg-white/[0.06] backdrop-blur-md px-3 py-1.5">
+                  <p className="mt-4 text-xs text-slate-700 dark:text-slate-200 rounded-xl border border-slate-200/80 dark:border-white/[0.12] bg-slate-50/90 dark:bg-white/[0.05] px-3.5 py-2 text-center">
                     {tr(locale, 'Environment passcode override (ADMIN_PASSCODE) is active.')}
                   </p>
                 )}
 
-                <form onSubmit={handlePasswordLogin} className="mt-4 space-y-3">
+                <form onSubmit={handlePasswordLogin} className="mt-7 space-y-4">
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    <label htmlFor="login-identifier" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                       {tr(locale, 'Username or email')}
                     </label>
-                    <input
-                      type="text"
-                      required
-                      value={identifier}
-                      onChange={(e) => setIdentifier(e.target.value)}
-                      placeholder={tr(locale, 'Enter your username or email')}
-                      className="w-full h-9.5 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md px-3 text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
-                    />
+                    <div className="relative group">
+                      <User className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-[var(--brand-primary)] dark:group-focus-within:text-[var(--brand-dark-accent)] transition-colors duration-150" />
+                      <input
+                        id="login-identifier"
+                        type="text"
+                        autoComplete="username"
+                        required
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder={tr(locale, 'Enter your username or email')}
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] ps-10 pe-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
+                      />
+                    </div>
                   </div>
 
                   <div>
-                    <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-200 mb-1">
+                    <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
                       {tr(locale, 'Password')}
                     </label>
-                    <div className="relative">
+                    <div className="relative group">
+                      <Lock className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-[var(--brand-primary)] dark:group-focus-within:text-[var(--brand-dark-accent)] transition-colors duration-150" />
                       <input
+                        id="login-password"
                         type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
                         required
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full h-9.5 rounded-xl bg-white/70 dark:bg-white/[0.06] border border-white/90 dark:border-white/[0.14] backdrop-blur-md ps-3 pe-10 text-[13px] text-slate-900 dark:text-white placeholder:text-slate-400 shadow-[inset_0_1px_1px_rgba(15,23,42,0.04)] focus:bg-white/95 dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/20 focus:outline-none transition-all"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] ps-10 pe-11 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
                       />
                       <button
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
                         aria-label={showPassword ? tr(locale, 'Hide password') : tr(locale, 'Show password')}
-                        className="absolute end-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition-colors cursor-pointer"
+                        className="absolute end-1.5 top-1/2 -translate-y-1/2 h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]/30 transition-colors duration-150 cursor-pointer"
                       >
                         {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                       </button>
@@ -344,28 +376,36 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   </div>
 
                   {error && (
-                    <p className="rounded-xl bg-rose-500/12 dark:bg-rose-950/60 backdrop-blur-md border border-rose-300/70 dark:border-rose-800/70 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
-                      {error}
-                    </p>
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/90 dark:border-rose-800/70 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
+                    >
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                      <span>{error}</span>
+                    </div>
                   )}
 
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="w-full h-10 inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/25 px-4 text-[13px] font-semibold text-white shadow-[0_10px_24px_-6px_var(--brand-primary),inset_0_1px_0_rgba(255,255,255,0.38)] active:scale-[0.985] disabled:opacity-60 transition-all duration-150 cursor-pointer"
-                  >
-                    <Lock className="h-3.5 w-3.5" />
-                    <span>{busy ? tr(locale, 'Verifying...') : translate(locale, 'sign_in')}</span>
-                    <ArrowRight className="h-3.5 w-3.5 rtl:rotate-180" />
-                  </button>
+                  <div className="pt-1">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full h-11 group inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/20 px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(15,76,129,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] hover:shadow-[0_16px_28px_-8px_rgba(15,76,129,0.62),inset_0_1px_0_rgba(255,255,255,0.34)] active:scale-[0.985] disabled:opacity-60 disabled:cursor-not-allowed transition-all duration-150 cursor-pointer"
+                    >
+                      {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                      <span>{busy ? tr(locale, 'Verifying...') : translate(locale, 'sign_in')}</span>
+                      {!busy && (
+                        <ArrowRight className="h-4 w-4 rtl:rotate-180 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform duration-150" />
+                      )}
+                    </button>
+                  </div>
                 </form>
 
                 {!bootstrapped && (
-                  <div className="mt-3.5 pt-3.5 border-t border-slate-900/10 dark:border-white/[0.10]">
+                  <div className="mt-6 pt-4 border-t border-slate-200/80 dark:border-white/[0.10]">
                     <button
                       type="button"
                       onClick={() => setSetupMode(true)}
-                      className="w-full text-center text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer"
+                      className="w-full py-1 text-center text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors duration-150 cursor-pointer"
                     >
                       {tr(locale, 'First time here? Create Super Admin account')}
                     </button>
@@ -375,8 +415,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             )}
           </div>
 
-          {/* Right Panel — Illuminated Night Container Port & Liquid Glass Overlay Card */}
-          <div className="relative min-h-[220px] md:min-h-[410px] md:h-full bg-[#08223D] flex flex-col justify-end overflow-hidden">
+          {/* Right Panel — Inset Rounded Container Port Frame */}
+          <div className="relative min-h-[240px] md:min-h-[430px] md:h-full rounded-[20px] bg-[#08223D] flex flex-col justify-end overflow-hidden ring-1 ring-slate-900/5 dark:ring-white/10 shadow-[0_14px_34px_-12px_rgba(15,35,66,0.38)]">
             <img
               src="/src/assets/images/sahan_port_night_1797197500145.jpg"
               alt={tr(locale, 'Illuminated maritime container port and freight highway interchange at night')}
@@ -386,20 +426,27 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="absolute inset-0 bg-gradient-to-t from-slate-950/85 via-[#08223D]/25 to-[#08223D]/30" />
 
             <div className="relative z-10 p-5 sm:p-6">
-              <div className="relative rounded-2xl border border-white/30 bg-slate-950/40 bg-gradient-to-br from-white/[0.16] via-white/[0.06] to-slate-950/35 backdrop-blur-xl backdrop-saturate-[1.7] p-4 shadow-[0_18px_44px_-10px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.42)] overflow-hidden">
+              <div className="relative rounded-[22px] border border-transparent bg-white/[0.10] bg-gradient-to-br from-white/[0.22] via-white/[0.06] to-slate-950/35 backdrop-blur-2xl backdrop-saturate-[2.1] backdrop-brightness-[1.08] p-5 shadow-[0_24px_48px_-12px_rgba(2,6,23,0.70),0_10px_20px_-8px_rgba(2,6,23,0.45),inset_0_1.5px_2px_rgba(255,255,255,0.36),inset_1px_0_1.5px_rgba(255,255,255,0.16),inset_-1px_-3px_8px_rgba(2,6,23,0.40),inset_0_-1px_2px_rgba(125,211,252,0.16)] overflow-hidden transition-transform duration-200 ease-out hover:-translate-y-0.5">
+                {/* Internal 3D Liquid Refraction Highlights */}
                 <div
-                  className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-white/75 to-transparent"
+                  className="pointer-events-none absolute -top-12 -start-10 h-28 w-52 rounded-full bg-white/20 blur-2xl"
                   aria-hidden="true"
                 />
-                <p className="text-[11px] font-semibold text-sky-300 tracking-wide">
-                  {tr(locale, 'Fleet & Cargo Network')}
-                </p>
-                <h2 className="mt-0.5 font-display text-base sm:text-[17px] font-bold text-white leading-snug">
-                  {tr(locale, 'Keep every shipment moving.')}
-                </h2>
-                <p className="mt-1 text-[11.5px] leading-relaxed text-slate-100/90">
-                  {tr(locale, 'Manage daily dispatches, follow live GPS truck routes, and verify deliveries across all regional hubs.')}
-                </p>
+                <div
+                  className="pointer-events-none absolute -bottom-10 -end-8 h-24 w-44 rounded-full bg-sky-300/15 blur-2xl"
+                  aria-hidden="true"
+                />
+                <div className="relative z-10">
+                  <h2 className="font-display text-2xl sm:text-[28px] font-extrabold uppercase tracking-[0.06em] text-white leading-none drop-shadow-[0_2px_8px_rgba(0,0,0,0.32)]">
+                    {tr(locale, 'Welcome')}
+                  </h2>
+                  <p className="mt-1.5 font-display text-xs sm:text-[13px] font-bold uppercase tracking-[0.12em] text-sky-200 leading-snug drop-shadow-[0_1px_4px_rgba(0,0,0,0.28)]">
+                    {tr(locale, 'Sahan Xamuul Freight Operations')}
+                  </p>
+                  <p className="mt-2 text-[11.5px] leading-relaxed text-slate-100/90">
+                    {tr(locale, 'Manage daily dispatches, follow live GPS truck routes, and verify deliveries across all regional hubs.')}
+                  </p>
+                </div>
               </div>
             </div>
           </div>

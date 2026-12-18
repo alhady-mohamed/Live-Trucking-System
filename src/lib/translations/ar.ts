@@ -2,6 +2,8 @@ export const AR_PHRASES: Record<string, string> = {
   // General & Shared Chrome
   'Initializing workspace...': 'جارٍ تهيئة مساحة العمل...',
   'Horn of Africa Freight': 'شحن القرن الأفريقي',
+  'Welcome': 'مرحباً بك',
+  'Sahan Xamuul Freight Operations': 'عمليات شحن Sahan Xamuul',
   'Close navigation': 'إغلاق القائمة',
   'Primary navigation': 'التنقل الرئيسي',
   'Expand sidebar': 'توسيع الشريط الجانبي',

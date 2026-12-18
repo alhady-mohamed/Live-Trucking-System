@@ -2,6 +2,8 @@ export const SO_PHRASES: Record<string, string> = {
   // General & Shared Chrome
   'Initializing workspace...': 'Waxaa la diyaarinayaa goobta shaqada...',
   'Horn of Africa Freight': 'Xamuulka Geeska Afrika',
+  'Welcome': 'Soo Dhawoow',
+  'Sahan Xamuul Freight Operations': 'Maamulka Xamuulka Sahan Xamuul',
   'Close navigation': 'Xir liiska',
   'Primary navigation': 'Hagaha koowaad',
   'Expand sidebar': 'Ballari dhinaca',
