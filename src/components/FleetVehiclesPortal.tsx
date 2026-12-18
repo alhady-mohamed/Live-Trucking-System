@@ -11,7 +11,7 @@ import type {
 } from '../types/logistics.ts';
 import { apiRequest } from '../lib/api.ts';
 import { hasPermission } from '../lib/rbac.ts';
-import { formatMoney, SOMALI_HUBS, VEHICLE_TYPES } from '../lib/somaliaCorridors.ts';
+import { formatMoney, resolveOperatingHubs, VEHICLE_TYPES } from '../lib/somaliaCorridors.ts';
 import { FormModal } from './FormModal.tsx';
 import { BANNER_GLASS_PRIMARY_BTN, FilterTabGroup, PageTabBar } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch } from './PageToolbar.tsx';
@@ -78,6 +78,10 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
   const canAcceptBid = hasPermission(permissions, 'fleet', 'load_board', 'update');
   const canAddVehicle = hasPermission(permissions, 'fleet', 'registry', 'write');
   const canUpdateVehicle = hasPermission(permissions, 'fleet', 'registry', 'update');
+  const operatingHubs = useMemo(
+    () => resolveOperatingHubs(settings.operatingHubs, true),
+    [settings.operatingHubs]
+  );
 
   const publishedLoads = useMemo(
     () => loadRequests.filter((r) => r.status === 'Published' || r.status === 'Assigned'),
@@ -727,9 +731,9 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                 onChange={(e) => setHomeHub(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name}
+                    {h.name} ({h.region})
                   </option>
                 ))}
               </select>

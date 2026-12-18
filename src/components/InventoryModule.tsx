@@ -15,10 +15,10 @@ import {
   Webhook,
   X,
 } from 'lucide-react';
-import type { InventoryItem, RolePermissionMatrix } from '../types/logistics.ts';
+import type { InventoryItem, RolePermissionMatrix, SomaliHub } from '../types/logistics.ts';
 import { apiRequest } from '../lib/api.ts';
 import { hasPermission } from '../lib/rbac.ts';
-import { SOMALI_HUBS } from '../lib/somaliaCorridors.ts';
+import { resolveOperatingHubs } from '../lib/somaliaCorridors.ts';
 import { FormModal } from './FormModal.tsx';
 import {
   BANNER_GLASS_PRIMARY_BTN,
@@ -30,6 +30,7 @@ import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface InventoryModuleProps {
   items: InventoryItem[];
+  hubs?: SomaliHub[];
   webhookSecretConfigured: boolean;
   permissions: RolePermissionMatrix;
   onDataChanged: () => void;
@@ -39,6 +40,7 @@ interface InventoryModuleProps {
 
 export const InventoryModule: React.FC<InventoryModuleProps> = ({
   items,
+  hubs,
   webhookSecretConfigured,
   permissions,
   onDataChanged,
@@ -46,6 +48,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
   onSearchChange,
 }) => {
   const { locale, tr, tVal } = useTranslation();
+  const operatingHubs = useMemo(() => resolveOperatingHubs(hubs, true), [hubs]);
   const [activeTab, setActiveTab] = useState<'all' | 'low_stock'>('all');
   const [hubFilter, setHubFilter] = useState('All');
   const [localSkuQuery, setLocalSkuQuery] = useState('');
@@ -343,9 +346,9 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
           onChange={setHubFilter}
         >
           <option value="All">{tr('All Somali Hubs ({0})', items.length)}</option>
-          {SOMALI_HUBS.map((h) => (
+          {operatingHubs.map((h) => (
             <option key={h.id} value={h.name}>
-              {h.name}
+              {h.name} ({h.region})
             </option>
           ))}
         </ToolbarSelect>
@@ -595,9 +598,9 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                 onChange={(e) => setHubCity(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name}
+                    {h.name} ({h.region})
                   </option>
                 ))}
               </select>

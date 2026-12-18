@@ -1,14 +1,15 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import type {
   CustomerCompany,
   FleetVehicle,
   LoadPriority,
   Shipment,
+  SomaliHub,
   VehicleType,
 } from '../types/logistics.ts';
 import { apiRequest } from '../lib/api.ts';
-import { SOMALI_HUBS, VEHICLE_TYPES } from '../lib/somaliaCorridors.ts';
+import { resolveOperatingHubs, VEHICLE_TYPES } from '../lib/somaliaCorridors.ts';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface NewLoadModalProps {
@@ -16,6 +17,7 @@ interface NewLoadModalProps {
   onClose: () => void;
   vehicles: FleetVehicle[];
   customers: CustomerCompany[];
+  hubs?: SomaliHub[];
   onCreated: (shipment: Shipment) => void;
 }
 
@@ -24,11 +26,13 @@ export const NewLoadModal: React.FC<NewLoadModalProps> = ({
   onClose,
   vehicles,
   customers,
+  hubs,
   onCreated,
 }) => {
   const { tr, tVal } = useTranslation();
-  const [originCity, setOriginCity] = useState('Berbera');
-  const [destinationCity, setDestinationCity] = useState('Hargeysa');
+  const operatingHubs = useMemo(() => resolveOperatingHubs(hubs, true), [hubs]);
+  const [originCity, setOriginCity] = useState(operatingHubs[1]?.name || operatingHubs[0]?.name || 'Berbera');
+  const [destinationCity, setDestinationCity] = useState(operatingHubs[0]?.name || 'Hargeysa');
   const [customerId, setCustomerId] = useState(customers[0]?.id || '');
   const [cargoTitle, setCargoTitle] = useState('');
   const [cargoWeightKg, setCargoWeightKg] = useState('14500');
@@ -114,9 +118,9 @@ export const NewLoadModal: React.FC<NewLoadModalProps> = ({
                 onChange={(e) => setOriginCity(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm focus:border-[#0F4C81] focus:outline-none"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name} ({h.code})
+                    {h.name} ({h.code}) · {h.region}
                   </option>
                 ))}
               </select>
@@ -130,9 +134,9 @@ export const NewLoadModal: React.FC<NewLoadModalProps> = ({
                 onChange={(e) => setDestinationCity(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm focus:border-[#0F4C81] focus:outline-none"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name} ({h.code})
+                    {h.name} ({h.code}) · {h.region}
                   </option>
                 ))}
               </select>

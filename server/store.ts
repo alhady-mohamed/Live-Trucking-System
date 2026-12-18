@@ -24,6 +24,7 @@ import {
   getHubByName,
   haversineDistanceKm,
   interpolateCoords,
+  SOMALI_HUBS,
 } from '../src/lib/somaliaCorridors.ts';
 import {
   decryptBackupPayload,
@@ -862,6 +863,7 @@ function createInitialDatabase(): LogisticsDatabase {
       onlyIdleVehiclesCanApply: true,
       autoDispatchShipmentOnAccept: true,
       autoDailyBackups: true,
+      operatingHubs: SOMALI_HUBS.map((h) => ({ ...h, active: true })),
       updatedAt: nowIso,
     },
     roles,
@@ -893,6 +895,12 @@ export function loadDb(): LogisticsDatabase {
       }
       const raw = fs.readFileSync(DB_FILE, 'utf8');
       cachedDb = JSON.parse(raw) as LogisticsDatabase;
+      if (
+        cachedDb.settings &&
+        (!Array.isArray(cachedDb.settings.operatingHubs) || cachedDb.settings.operatingHubs.length === 0)
+      ) {
+        cachedDb.settings.operatingHubs = SOMALI_HUBS.map((h) => ({ ...h, active: true }));
+      }
       cachedDbMtimeMs = stat.mtimeMs;
       return cachedDb;
     } catch {

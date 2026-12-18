@@ -41,6 +41,7 @@ import {
   type ThemeMode,
 } from './lib/appearance.ts';
 import { canAccessPage } from './lib/rbac.ts';
+import { resolveOperatingHubs } from './lib/somaliaCorridors.ts';
 import { useOnlineStatus } from './hooks/usePWAInstall.ts';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard.tsx';
 import { ALL_NAV_ITEMS, AppSidebar } from './components/AppSidebar.tsx';
@@ -533,6 +534,7 @@ export default function App() {
   }
 
   const unreadAlerts = notifications.filter((n) => !n.read).length;
+  const activeOperatingHubs = resolveOperatingHubs(settings.operatingHubs, true);
 
   return (
     <LocaleProvider locale={locale}>
@@ -579,6 +581,7 @@ export default function App() {
               shipments={shipments}
               vehicles={vehicles}
               customers={customers}
+              hubs={activeOperatingHubs}
               selectedShipmentId={selectedShipmentId}
               onSelectShipment={setSelectedShipmentId}
               onShipmentsChanged={() => void loadWorkspaceData(effectiveRole)}
@@ -643,6 +646,7 @@ export default function App() {
           {activePage === 'inventory' && (
             <InventoryModule
               items={inventory}
+              hubs={activeOperatingHubs}
               webhookSecretConfigured={webhookSecretConfigured}
               permissions={effectiveRole.permissions}
               onDataChanged={() => void loadWorkspaceData(effectiveRole)}

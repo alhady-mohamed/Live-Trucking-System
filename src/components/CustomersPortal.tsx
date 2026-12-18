@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Building2,
   Check,
   CheckCircle2,
@@ -11,11 +12,13 @@ import {
   Mail,
   MapPin,
   Package,
+  Pencil,
   Phone,
   Plus,
   Scale,
   ShieldCheck,
   ShieldOff,
+  Trash2,
   Truck,
   Users,
   X,
@@ -33,7 +36,7 @@ import type {
 } from '../types/logistics.ts';
 import { apiRequest } from '../lib/api.ts';
 import { hasPermission } from '../lib/rbac.ts';
-import { formatMoney, SOMALI_HUBS, VEHICLE_TYPES } from '../lib/somaliaCorridors.ts';
+import { formatMoney, resolveOperatingHubs, VEHICLE_TYPES } from '../lib/somaliaCorridors.ts';
 import { useTranslation } from '../context/LocaleContext.tsx';
 import { FormModal } from './FormModal.tsx';
 import {
@@ -83,6 +86,10 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
     hasPermission(permissions, 'customers', 'submissions', 'write');
   const canDirectoryWrite = hasPermission(permissions, 'customers', 'directory', 'write');
   const canDirectoryVerify = hasPermission(permissions, 'customers', 'directory', 'update');
+  const operatingHubs = useMemo(
+    () => resolveOperatingHubs(settings.operatingHubs, true),
+    [settings.operatingHubs]
+  );
 
   const [activeTab, setActiveTab] = useState<'submissions' | 'customer_view' | 'directory'>(
     hasPermission(permissions, 'customers', 'submissions', 'read') ? 'submissions' : 'customer_view'
@@ -125,6 +132,18 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
   const [newPhone, setNewPhone] = useState('');
   const [newCity, setNewCity] = useState('Muqdisho');
   const [newIndustry, setNewIndustry] = useState('Import & Wholesale');
+
+  // Edit & Delete Shipper Company state
+  const [editingCustomer, setEditingCustomer] = useState<CustomerCompany | null>(null);
+  const [editCompanyName, setEditCompanyName] = useState('');
+  const [editRegistrationCode, setEditRegistrationCode] = useState('');
+  const [editContactName, setEditContactName] = useState('');
+  const [editEmail, setEditEmail] = useState('');
+  const [editPhone, setEditPhone] = useState('');
+  const [editCity, setEditCity] = useState('Muqdisho');
+  const [editIndustry, setEditIndustry] = useState('');
+  const [editVerified, setEditVerified] = useState(false);
+  const [deletingCustomer, setDeletingCustomer] = useState<CustomerCompany | null>(null);
 
   const pendingReviewCount = useMemo(
     () => loadRequests.filter((r) => r.status === 'PendingReview').length,
@@ -330,6 +349,83 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
       setFeedback({
         tone: 'error',
         text: err instanceof Error ? err.message : tr('Unable to update verification status.'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openEditCustomer = (c: CustomerCompany) => {
+    setEditingCustomer(c);
+    setEditCompanyName(c.companyName);
+    setEditRegistrationCode(c.registrationCode);
+    setEditContactName(c.contactName);
+    setEditEmail(c.email);
+    setEditPhone(c.phone);
+    setEditCity(c.city);
+    setEditIndustry(c.industry);
+    setEditVerified(c.verified);
+  };
+
+  const handleUpdateCustomer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingCustomer) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const savedName = editCompanyName.trim();
+      await apiRequest(`/api/customers/${editingCustomer.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          companyName: savedName,
+          registrationCode: editRegistrationCode.trim(),
+          contactName: editContactName.trim(),
+          email: editEmail.trim(),
+          phone: editPhone.trim(),
+          city: editCity,
+          industry: editIndustry.trim(),
+          verified: editVerified,
+        }),
+      });
+      setEditingCustomer(null);
+      setFeedback({
+        tone: 'success',
+        text: tr('Updated shipper company "{0}".', savedName),
+      });
+      onDataChanged();
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Unable to update shipper company.'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteCustomer = async () => {
+    if (!deletingCustomer) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const removedName = deletingCustomer.companyName;
+      const removedId = deletingCustomer.id;
+      await apiRequest(`/api/customers/${removedId}`, {
+        method: 'DELETE',
+      });
+      if (viewingCustomer?.id === removedId) {
+        setViewingCustomer(null);
+      }
+      setDeletingCustomer(null);
+      setFeedback({
+        tone: 'success',
+        text: tr('Deleted shipper company "{0}".', removedName),
+      });
+      onDataChanged();
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Unable to delete shipper company.'),
       });
     } finally {
       setBusy(false);
@@ -882,28 +978,50 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                               <Eye className="h-4 w-4" />
                             </button>
                             {canDirectoryVerify && (
-                              <button
-                                type="button"
-                                disabled={busy}
-                                onClick={() => void handleVerifyCustomer(c.id, !c.verified)}
-                                title={c.verified ? tr('Revoke shipper verification') : tr('Verify shipper company')}
-                                aria-label={
-                                  c.verified
-                                    ? tr('Revoke verification for {0}', c.companyName)
-                                    : tr('Verify {0}', c.companyName)
-                                }
-                                className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border transition-all cursor-pointer shadow-2xs disabled:opacity-50 ${
-                                  c.verified
-                                    ? 'border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 hover:border-amber-300 dark:hover:border-amber-800'
-                                    : 'border-emerald-300/80 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
-                                }`}
-                              >
-                                {c.verified ? (
-                                  <ShieldOff className="h-4 w-4" />
-                                ) : (
-                                  <ShieldCheck className="h-4 w-4" />
-                                )}
-                              </button>
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => openEditCustomer(c)}
+                                  title={tr('Edit shipper company')}
+                                  aria-label={tr('Edit {0}', c.companyName)}
+                                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/25 hover:border-[#0F4C81]/30 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
+                                >
+                                  <Pencil className="h-3.5 w-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => void handleVerifyCustomer(c.id, !c.verified)}
+                                  title={c.verified ? tr('Revoke shipper verification') : tr('Verify shipper company')}
+                                  aria-label={
+                                    c.verified
+                                      ? tr('Revoke verification for {0}', c.companyName)
+                                      : tr('Verify {0}', c.companyName)
+                                  }
+                                  className={`h-8 w-8 inline-flex items-center justify-center rounded-lg border transition-all cursor-pointer shadow-2xs disabled:opacity-50 ${
+                                    c.verified
+                                      ? 'border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 hover:text-amber-600 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 hover:border-amber-300 dark:hover:border-amber-800'
+                                      : 'border-emerald-300/80 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-400 hover:bg-emerald-100 dark:hover:bg-emerald-950/50'
+                                  }`}
+                                >
+                                  {c.verified ? (
+                                    <ShieldOff className="h-4 w-4" />
+                                  ) : (
+                                    <ShieldCheck className="h-4 w-4" />
+                                  )}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => setDeletingCustomer(c)}
+                                  title={tr('Delete shipper company')}
+                                  aria-label={tr('Delete {0}', c.companyName)}
+                                  className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300 dark:hover:border-rose-800 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </>
                             )}
                           </div>
                         </td>
@@ -969,9 +1087,9 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                 onChange={(e) => setOriginCity(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name}
+                    {h.name} ({h.region})
                   </option>
                 ))}
               </select>
@@ -985,9 +1103,9 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                 onChange={(e) => setDestinationCity(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name}
+                    {h.name} ({h.region})
                   </option>
                 ))}
               </select>
@@ -1250,9 +1368,9 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                 onChange={(e) => setNewCity(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name}
+                    {h.name} ({h.region})
                   </option>
                 ))}
               </select>
@@ -1800,28 +1918,51 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
               <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-950/50 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div className="flex flex-wrap items-center gap-2">
                   {canDirectoryVerify && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleVerifyCustomer(c.id, !c.verified)}
-                      className={`h-9 inline-flex items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
-                        c.verified
-                          ? 'border-amber-300/80 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 hover:bg-amber-100/70'
-                          : 'border-emerald-300/80 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70'
-                      }`}
-                    >
-                      {c.verified ? (
-                        <>
-                          <ShieldOff className="h-3.5 w-3.5" />
-                          <span>{tr('Revoke Verification')}</span>
-                        </>
-                      ) : (
-                        <>
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          <span>{tr('Verify Shipper')}</span>
-                        </>
-                      )}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => {
+                          setViewingCustomer(null);
+                          openEditCustomer(c);
+                        }}
+                        className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Pencil className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
+                        <span>{tr('Edit')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void handleVerifyCustomer(c.id, !c.verified)}
+                        className={`h-9 inline-flex items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors cursor-pointer disabled:opacity-50 ${
+                          c.verified
+                            ? 'border-amber-300/80 dark:border-amber-800 bg-amber-50/70 dark:bg-amber-950/30 text-amber-700 dark:text-amber-300 hover:bg-amber-100/70'
+                            : 'border-emerald-300/80 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/30 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-100/70'
+                        }`}
+                      >
+                        {c.verified ? (
+                          <>
+                            <ShieldOff className="h-3.5 w-3.5" />
+                            <span>{tr('Revoke Verification')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <ShieldCheck className="h-3.5 w-3.5" />
+                            <span>{tr('Verify Shipper')}</span>
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => setDeletingCustomer(c)}
+                        className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 px-3.5 text-xs font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100/70 dark:hover:bg-rose-950/50 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                        <span>{tr('Delete')}</span>
+                      </button>
+                    </>
                   )}
                   {canSubmit && (
                     <button
@@ -1851,6 +1992,192 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
           </div>
         );
       })()}
+
+      {/* POPUP MODAL 6: EDIT SHIPPER COMPANY */}
+      <FormModal
+        open={Boolean(editingCustomer)}
+        onClose={() => setEditingCustomer(null)}
+        title={tr('Edit Shipper Company')}
+        subtitle={tr('Update commercial shipper details, primary hub, and contact directory.')}
+        icon={<Pencil className="h-4 w-4" />}
+        size="md"
+      >
+        <form onSubmit={handleUpdateCustomer} className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Company Name')}
+              </label>
+              <input
+                type="text"
+                required
+                value={editCompanyName}
+                onChange={(e) => setEditCompanyName(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Registration Code')}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={editRegistrationCode}
+                onChange={(e) => setEditRegistrationCode(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-sm"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {tr('Primary Contact Person')}
+            </label>
+            <input
+              type="text"
+              required
+              value={editContactName}
+              onChange={(e) => setEditContactName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Email')}
+              </label>
+              <input
+                type="email"
+                dir="ltr"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="dispatch@company.so"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Phone Number')}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                value={editPhone}
+                onChange={(e) => setEditPhone(e.target.value)}
+                placeholder="+252 63..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Primary Hub City')}
+              </label>
+              <select
+                value={editCity}
+                onChange={(e) => setEditCity(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              >
+                {editCity && !operatingHubs.some((h) => h.name === editCity) && (
+                  <option value={editCity}>{editCity}</option>
+                )}
+                {operatingHubs.map((h) => (
+                  <option key={h.id} value={h.name}>
+                    {h.name} ({h.region})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Industry')}
+              </label>
+              <input
+                type="text"
+                value={editIndustry}
+                onChange={(e) => setEditIndustry(e.target.value)}
+                placeholder={tr('Import & Wholesale')}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={editVerified}
+              onChange={(e) => setEditVerified(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 text-[#0F4C81] focus:ring-[#0F4C81]"
+            />
+            <span className="text-xs font-medium text-slate-700 dark:text-slate-200">
+              {tr('Verified Commercial Shipper')}
+            </span>
+          </label>
+
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setEditingCustomer(null)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {tr('Cancel')}
+            </button>
+            <button
+              type="submit"
+              disabled={busy}
+              className="rounded-lg bg-[#0F4C81] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 cursor-pointer"
+            >
+              {busy ? tr('Saving...') : tr('Save Changes')}
+            </button>
+          </div>
+        </form>
+      </FormModal>
+
+      {/* POPUP MODAL 7: DELETE SHIPPER CONFIRMATION */}
+      <FormModal
+        open={Boolean(deletingCustomer)}
+        onClose={() => setDeletingCustomer(null)}
+        title={tr('Delete Shipper Company')}
+        subtitle={
+          deletingCustomer
+            ? `${deletingCustomer.companyName} · ${deletingCustomer.registrationCode}`
+            : undefined
+        }
+        icon={<AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400" />}
+        size="sm"
+      >
+        <div className="space-y-4">
+          <div className="rounded-xl border border-rose-200/90 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 p-3.5 text-xs text-rose-900 dark:text-rose-200 leading-relaxed">
+            {tr(
+              'Are you sure you want to permanently remove "{0}" from the Shipper Directory? Existing historical load records will remain archived.',
+              deletingCustomer?.companyName || ''
+            )}
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setDeletingCustomer(null)}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer disabled:opacity-50"
+            >
+              {tr('Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleDeleteCustomer()}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{busy ? tr('Deleting...') : tr('Delete Shipper')}</span>
+            </button>
+          </div>
+        </div>
+      </FormModal>
     </div>
   );
 };

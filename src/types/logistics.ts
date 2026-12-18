@@ -77,6 +77,7 @@ export interface SomaliHub {
   lng: number;
   code: string;
   type: 'port' | 'hub' | 'border';
+  active?: boolean;
 }
 
 export type VehicleType =
@@ -361,6 +362,7 @@ export interface SystemSettings {
   onlyIdleVehiclesCanApply: boolean;
   autoDispatchShipmentOnAccept: boolean;
   autoDailyBackups: boolean;
+  operatingHubs?: SomaliHub[];
   updatedAt: string;
 }
 

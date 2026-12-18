@@ -15,6 +15,7 @@ import type {
   RolePermissionMatrix,
   Shipment,
   ShipmentStatus,
+  SomaliHub,
 } from '../types/logistics.ts';
 import { apiRequest } from '../lib/api.ts';
 import { hasPermission } from '../lib/rbac.ts';
@@ -34,6 +35,7 @@ interface LiveMapWorkspaceProps {
   shipments: Shipment[];
   vehicles: FleetVehicle[];
   customers: CustomerCompany[];
+  hubs?: SomaliHub[];
   selectedShipmentId: string | null;
   onSelectShipment: (id: string) => void;
   onShipmentsChanged: () => void;
@@ -66,6 +68,7 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
   shipments,
   vehicles,
   customers,
+  hubs,
   selectedShipmentId,
   onSelectShipment,
   onShipmentsChanged,
@@ -264,6 +267,7 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
         <div className="xl:col-span-8 space-y-5">
           <LiveTelemetryMap
             shipments={filtered}
+            hubs={hubs}
             selectedId={selected?.id}
             onSelectShipment={(id) => {
               onSelectShipment(id);
@@ -456,6 +460,7 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
         onClose={() => setShowNewModal(false)}
         vehicles={vehicles}
         customers={customers}
+        hubs={hubs}
         onCreated={(created) => {
           onSelectShipment(created.id);
           onShipmentsChanged();

@@ -649,6 +649,7 @@ function buildCollectionsPayload(
           onlyIdleVehiclesCanApply: db.settings.onlyIdleVehiclesCanApply,
           autoDispatchShipmentOnAccept: db.settings.autoDispatchShipmentOnAccept,
           autoDailyBackups: db.settings.autoDailyBackups,
+          operatingHubs: Array.isArray(db.settings.operatingHubs) ? db.settings.operatingHubs : [],
           updatedAt: db.settings.updatedAt,
         },
       },
@@ -1425,6 +1426,22 @@ export async function hydrateDatabaseFromFirestore(
           typeof d.autoDailyBackups === 'boolean'
             ? d.autoDailyBackups
             : db.settings.autoDailyBackups,
+        operatingHubs:
+          Array.isArray(d.operatingHubs) && d.operatingHubs.length > 0
+            ? d.operatingHubs
+                .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+                .map((h) => ({
+                  id: String(h.id ?? `hub-${Math.random().toString(36).slice(2, 8)}`),
+                  name: String(h.name ?? ''),
+                  region: String(h.region ?? ''),
+                  code: String(h.code ?? ''),
+                  type: (h.type === 'port' || h.type === 'border' ? h.type : 'hub') as 'port' | 'hub' | 'border',
+                  lat: Number.isFinite(Number(h.lat)) ? Number(h.lat) : 5.1521,
+                  lng: Number.isFinite(Number(h.lng)) ? Number(h.lng) : 46.1996,
+                  active: typeof h.active === 'boolean' ? h.active : true,
+                }))
+                .filter((h) => h.name.trim().length > 0)
+            : db.settings.operatingHubs,
         updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : db.settings.updatedAt,
       };
     }

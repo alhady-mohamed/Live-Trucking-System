@@ -1,15 +1,38 @@
 import type { SomaliHub, VehicleType } from '../types/logistics.ts';
 
 export const SOMALI_HUBS: SomaliHub[] = [
-  { id: 'hub-mgq', name: 'Muqdisho', region: 'Banaadir', lat: 2.0469, lng: 45.3182, code: 'MGQ', type: 'port' },
-  { id: 'hub-bbo', name: 'Berbera', region: 'Saaxil', lat: 10.4396, lng: 45.0143, code: 'BBO', type: 'port' },
-  { id: 'hub-hga', name: 'Hargeysa', region: 'Maroodi Jeex', lat: 9.56, lng: 44.065, code: 'HGA', type: 'hub' },
-  { id: 'hub-bsa', name: 'Boosaaso', region: 'Bari', lat: 11.2842, lng: 49.1816, code: 'BSA', type: 'port' },
-  { id: 'hub-ggr', name: 'Garoowe', region: 'Nugaal', lat: 8.402, lng: 48.4845, code: 'GGR', type: 'hub' },
-  { id: 'hub-glk', name: 'Gaalkacyo', region: 'Mudug', lat: 6.7697, lng: 47.4308, code: 'GLK', type: 'hub' },
-  { id: 'hub-bib', name: 'Baydhabo', region: 'Bay', lat: 3.1138, lng: 43.6498, code: 'BIB', type: 'hub' },
-  { id: 'hub-kmu', name: 'Kismaayo', region: 'Jubbada Hoose', lat: -0.3582, lng: 42.5454, code: 'KMU', type: 'port' },
-  { id: 'hub-twj', name: 'Tog Wajaale', region: 'Gabiley', lat: 9.6012, lng: 43.3389, code: 'TWJ', type: 'border' },
+  { id: 'hub-mgq', name: 'Muqdisho', region: 'Banaadir', lat: 2.0469, lng: 45.3182, code: 'MGQ', type: 'port', active: true },
+  { id: 'hub-bbo', name: 'Berbera', region: 'Saaxil', lat: 10.4396, lng: 45.0143, code: 'BBO', type: 'port', active: true },
+  { id: 'hub-hga', name: 'Hargeysa', region: 'Maroodi Jeex', lat: 9.56, lng: 44.065, code: 'HGA', type: 'hub', active: true },
+  { id: 'hub-bsa', name: 'Boosaaso', region: 'Bari', lat: 11.2842, lng: 49.1816, code: 'BSA', type: 'port', active: true },
+  { id: 'hub-ggr', name: 'Garoowe', region: 'Nugaal', lat: 8.402, lng: 48.4845, code: 'GGR', type: 'hub', active: true },
+  { id: 'hub-glk', name: 'Gaalkacyo', region: 'Mudug', lat: 6.7697, lng: 47.4308, code: 'GLK', type: 'hub', active: true },
+  { id: 'hub-bib', name: 'Baydhabo', region: 'Bay', lat: 3.1138, lng: 43.6498, code: 'BIB', type: 'hub', active: true },
+  { id: 'hub-kmu', name: 'Kismaayo', region: 'Jubbada Hoose', lat: -0.3582, lng: 42.5454, code: 'KMU', type: 'port', active: true },
+  { id: 'hub-twj', name: 'Tog Wajaale', region: 'Gabiley', lat: 9.6012, lng: 43.3389, code: 'TWJ', type: 'border', active: true },
+];
+
+export const SOMALI_REGION_PRESETS: Array<{ region: string; lat: number; lng: number }> = [
+  { region: 'Awdal', lat: 9.936, lng: 43.182 },
+  { region: 'Bakool', lat: 4.121, lng: 43.889 },
+  { region: 'Banaadir', lat: 2.0469, lng: 45.3182 },
+  { region: 'Bari', lat: 11.2842, lng: 49.1816 },
+  { region: 'Bay', lat: 3.1138, lng: 43.6498 },
+  { region: 'Gabiley', lat: 9.698, lng: 43.622 },
+  { region: 'Galgaduud', lat: 5.535, lng: 46.386 },
+  { region: 'Gedo', lat: 3.356, lng: 42.266 },
+  { region: 'Hiiraan', lat: 4.7358, lng: 45.2036 },
+  { region: 'Jubbada Dhexe', lat: 1.076, lng: 42.576 },
+  { region: 'Jubbada Hoose', lat: -0.3582, lng: 42.5454 },
+  { region: 'Maroodi Jeex', lat: 9.56, lng: 44.065 },
+  { region: 'Mudug', lat: 6.7697, lng: 47.4308 },
+  { region: 'Nugaal', lat: 8.402, lng: 48.4845 },
+  { region: 'Saaxil', lat: 10.4396, lng: 45.0143 },
+  { region: 'Sanaag', lat: 10.616, lng: 47.367 },
+  { region: 'Shabeellaha Dhexe', lat: 2.7809, lng: 45.5005 },
+  { region: 'Shabeellaha Hoose', lat: 1.7159, lng: 44.7716 },
+  { region: 'Sool', lat: 8.4774, lng: 47.3597 },
+  { region: 'Togdheer', lat: 9.5221, lng: 45.5336 },
 ];
 
 export const VEHICLE_TYPES: VehicleType[] = [
@@ -30,11 +53,20 @@ export const VEHICLE_DEFAULT_CAPACITY: Record<VehicleType, number> = {
 
 export const SOS_EXCHANGE_RATE = 570; // 1 USD = 570 SOS official reference
 
-export function getHubByName(name: string): SomaliHub {
-  const found = SOMALI_HUBS.find(
-    (h) => h.name.toLowerCase() === name.trim().toLowerCase() || h.code.toLowerCase() === name.trim().toLowerCase()
-  );
-  return found ?? SOMALI_HUBS[0];
+export function resolveOperatingHubs(hubs?: SomaliHub[], onlyActive = false): SomaliHub[] {
+  const source = Array.isArray(hubs) && hubs.length > 0 ? hubs : SOMALI_HUBS;
+  if (!onlyActive) return source;
+  const activeOnly = source.filter((h) => h.active !== false);
+  return activeOnly.length > 0 ? activeOnly : source;
+}
+
+export function getHubByName(name: string, customHubs?: SomaliHub[]): SomaliHub {
+  const needle = name.trim().toLowerCase();
+  const list = resolveOperatingHubs(customHubs);
+  const found =
+    list.find((h) => h.name.toLowerCase() === needle || h.code.toLowerCase() === needle) ??
+    SOMALI_HUBS.find((h) => h.name.toLowerCase() === needle || h.code.toLowerCase() === needle);
+  return found ?? list[0] ?? SOMALI_HUBS[0];
 }
 
 export function haversineDistanceKm(

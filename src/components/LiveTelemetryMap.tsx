@@ -7,8 +7,8 @@ import {
   useMap,
 } from '@vis.gl/react-google-maps';
 import { Layers, Navigation } from 'lucide-react';
-import type { Shipment } from '../types/logistics.ts';
-import { buildCorridorPolyline, SOMALI_HUBS } from '../lib/somaliaCorridors.ts';
+import type { Shipment, SomaliHub } from '../types/logistics.ts';
+import { buildCorridorPolyline, resolveOperatingHubs } from '../lib/somaliaCorridors.ts';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface MapShipmentItem {
@@ -29,6 +29,7 @@ interface MapShipmentItem {
 
 interface LiveTelemetryMapProps {
   shipments: MapShipmentItem[];
+  hubs?: SomaliHub[];
   selectedId?: string | null;
   onSelectShipment?: (id: string) => void;
   heightClass?: string;
@@ -86,10 +87,12 @@ const CorridorPolylines: React.FC<{
 // Interactive Horn of Africa Vector Corridor Map (used when offline or when Google Maps key is unavailable)
 const VectorCorridorMap: React.FC<{
   shipments: MapShipmentItem[];
+  hubs?: SomaliHub[];
   selectedId?: string | null;
   onSelectShipment?: (id: string) => void;
-}> = ({ shipments, selectedId, onSelectShipment }) => {
+}> = ({ shipments, hubs, selectedId, onSelectShipment }) => {
   const { tr } = useTranslation();
+  const displayHubs = resolveOperatingHubs(hubs, true);
   // Bounding box covering Somalia & Horn of Africa corridors
   const minLat = -1.6;
   const maxLat = 12.4;
@@ -166,7 +169,7 @@ const VectorCorridorMap: React.FC<{
         })}
 
         {/* Somali Hub Nodes */}
-        {SOMALI_HUBS.map((hub) => {
+        {displayHubs.map((hub) => {
           const p = project(hub.lat, hub.lng);
           return (
             <g key={hub.id} transform={`translate(${p.x}, ${p.y})`}>
@@ -260,6 +263,7 @@ const VectorCorridorMap: React.FC<{
 
 export const LiveTelemetryMap: React.FC<LiveTelemetryMapProps> = ({
   shipments,
+  hubs,
   selectedId,
   onSelectShipment,
   heightClass = 'h-[480px] lg:h-[560px]',
@@ -363,6 +367,7 @@ export const LiveTelemetryMap: React.FC<LiveTelemetryMapProps> = ({
       ) : (
         <VectorCorridorMap
           shipments={shipments}
+          hubs={hubs}
           selectedId={selectedId}
           onSelectShipment={onSelectShipment}
         />

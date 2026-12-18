@@ -1,16 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
+  Anchor,
   Building2,
-  Check,
   CheckCircle2,
   Cloud,
   CloudUpload,
-  Copy,
   DatabaseBackup,
   Download,
-  Eye,
-  EyeOff,
+  Flag,
   Globe,
   KeyRound,
   Layers,
@@ -19,16 +18,18 @@ import {
   Monitor,
   Moon,
   Palette,
+  PauseCircle,
   Pencil,
   Phone,
+  PlayCircle,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Settings,
   ShieldCheck,
   Sun,
-  UserCheck,
-  Wand2,
+  Trash2,
   X,
   XCircle,
 } from 'lucide-react';
@@ -38,6 +39,7 @@ import type {
   LocaleCode,
   PublicSystemUser,
   RolePermissionMatrix,
+  SomaliHub,
   SystemSettings,
 } from '../types/logistics.ts';
 import { apiDownloadBlob, apiRequest } from '../lib/api.ts';
@@ -49,7 +51,10 @@ import {
 } from '../lib/appearance.ts';
 import { LOCALE_ENGLISH_NAMES, LOCALE_LABELS, translate } from '../lib/i18n.ts';
 import { hasPermission } from '../lib/rbac.ts';
-import { SOMALI_HUBS } from '../lib/somaliaCorridors.ts';
+import {
+  resolveOperatingHubs,
+  SOMALI_REGION_PRESETS,
+} from '../lib/somaliaCorridors.ts';
 import {
   BrandLogo,
   buildBrandLogoSvg,
@@ -105,7 +110,7 @@ interface CloudSyncResponse {
 
 interface SettingsPageProps {
   settings: SystemSettings;
-  user: PublicSystemUser;
+  user?: PublicSystemUser;
   backups: BackupSnapshotMeta[];
   backupEncryptionEnabled: boolean;
   permissions: RolePermissionMatrix;
@@ -119,7 +124,7 @@ interface SettingsPageProps {
   onChangeThemeMode: (mode: ThemeMode) => void;
   onChangeSystemColor: (color: SystemColorId) => void;
   onSettingsUpdated: (settings: SystemSettings) => void;
-  onUserUpdated: (user: PublicSystemUser) => void;
+  onUserUpdated?: (user: PublicSystemUser) => void;
   onDataChanged: () => void;
 }
 
@@ -127,16 +132,6 @@ type FeedbackState = {
   tone: 'success' | 'error';
   text: string;
 } | null;
-
-function getInitials(name: string): string {
-  const parts = name
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  if (parts.length === 0) return 'OP';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 const COLOR_SWATCH_CLASSES: Record<
   SystemColorId,
@@ -176,7 +171,6 @@ const COLOR_SWATCH_CLASSES: Record<
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   settings,
-  user,
   backups,
   backupEncryptionEnabled,
   permissions,
@@ -190,7 +184,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onChangeThemeMode,
   onChangeSystemColor,
   onSettingsUpdated,
-  onUserUpdated,
   onDataChanged,
 }) => {
   const { tr, tVal } = useTranslation();
@@ -200,7 +193,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const canBackupsRestore = hasPermission(permissions, 'settings', 'backups', 'update');
 
   const [activeTab, setActiveTab] = useState<
-    'company' | 'appearance' | 'profile' | 'cloud_backups'
+    'company' | 'regions_cities' | 'appearance' | 'cloud_backups'
   >('company');
   const [cloudStatus, setCloudStatus] = useState<CloudStatusResponse | null>(null);
   const [cloudLoading, setCloudLoading] = useState(false);
@@ -256,18 +249,236 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   );
   const [autoDailyBackups, setAutoDailyBackups] = useState(settings.autoDailyBackups);
 
-  // Personal Profile state
-  const [fullName, setFullName] = useState(user.fullName);
-  const [phone, setPhone] = useState(user.phone);
-  const [newPassword, setNewPassword] = useState('');
-  const [showNewPassword, setShowNewPassword] = useState(false);
-  const [copiedNewPassword, setCopiedNewPassword] = useState(false);
-
   const [showCompanyModal, setShowCompanyModal] = useState(false);
-  const [showProfileModal, setShowProfileModal] = useState(false);
+
+  // Regions & Cities (Operating Hubs) state
+  const [hubSearch, setHubSearch] = useState('');
+  const [hubRegionFilter, setHubRegionFilter] = useState('All');
+  const [hubTypeFilter, setHubTypeFilter] = useState<'all' | 'hub' | 'port' | 'border'>('all');
+  const [showHubModal, setShowHubModal] = useState(false);
+  const [editingHub, setEditingHub] = useState<SomaliHub | null>(null);
+  const [deletingHub, setDeletingHub] = useState<SomaliHub | null>(null);
+  const [hubName, setHubName] = useState('');
+  const [hubRegion, setHubRegion] = useState('');
+  const [hubCode, setHubCode] = useState('');
+  const [hubCodeTouched, setHubCodeTouched] = useState(false);
+  const [hubType, setHubType] = useState<SomaliHub['type']>('hub');
+  const [hubLat, setHubLat] = useState('');
+  const [hubLng, setHubLng] = useState('');
+  const [hubCoordsTouched, setHubCoordsTouched] = useState(false);
+  const [hubActive, setHubActive] = useState(true);
 
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<FeedbackState>(null);
+
+  const operatingHubs = useMemo(
+    () => resolveOperatingHubs(settings.operatingHubs),
+    [settings.operatingHubs]
+  );
+
+  const hubRegions = useMemo(() => {
+    const set = new Set<string>();
+    for (const h of operatingHubs) {
+      if (h.region.trim()) set.add(h.region.trim());
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [operatingHubs]);
+
+  const hubKpis = useMemo(() => {
+    let activeCount = 0;
+    let portsAndBorders = 0;
+    for (const h of operatingHubs) {
+      if (h.active !== false) activeCount += 1;
+      if (h.type === 'port' || h.type === 'border') portsAndBorders += 1;
+    }
+    return {
+      totalCities: operatingHubs.length,
+      totalRegions: hubRegions.length,
+      portsAndBorders,
+      activeCount,
+      pausedCount: operatingHubs.length - activeCount,
+    };
+  }, [operatingHubs, hubRegions]);
+
+  const filteredHubs = useMemo(() => {
+    const q = (hubSearch || backupQuery).trim().toLowerCase();
+    return operatingHubs.filter((h) => {
+      if (hubRegionFilter !== 'All' && h.region !== hubRegionFilter) return false;
+      if (hubTypeFilter !== 'all' && h.type !== hubTypeFilter) return false;
+      if (!q) return true;
+      return (
+        h.name.toLowerCase().includes(q) ||
+        h.region.toLowerCase().includes(q) ||
+        h.code.toLowerCase().includes(q) ||
+        h.type.toLowerCase().includes(q)
+      );
+    });
+  }, [operatingHubs, hubSearch, backupQuery, hubRegionFilter, hubTypeFilter]);
+
+  const suggestHubCode = (city: string) =>
+    city
+      .replace(/[^A-Za-z]/g, '')
+      .slice(0, 3)
+      .toUpperCase();
+
+  const openAddHubModal = () => {
+    const defaultPreset = SOMALI_REGION_PRESETS[0];
+    setEditingHub(null);
+    setHubName('');
+    setHubRegion(defaultPreset?.region || 'Banaadir');
+    setHubCode('');
+    setHubCodeTouched(false);
+    setHubType('hub');
+    setHubLat(defaultPreset ? String(defaultPreset.lat) : '2.0469');
+    setHubLng(defaultPreset ? String(defaultPreset.lng) : '45.3182');
+    setHubCoordsTouched(false);
+    setHubActive(true);
+    setShowHubModal(true);
+  };
+
+  const openEditHubModal = (hub: SomaliHub) => {
+    setEditingHub(hub);
+    setHubName(hub.name);
+    setHubRegion(hub.region);
+    setHubCode(hub.code);
+    setHubCodeTouched(true);
+    setHubType(hub.type);
+    setHubLat(String(hub.lat));
+    setHubLng(String(hub.lng));
+    setHubCoordsTouched(true);
+    setHubActive(hub.active !== false);
+    setShowHubModal(true);
+  };
+
+  const handleHubNameChange = (value: string) => {
+    setHubName(value);
+    if (!editingHub && !hubCodeTouched) {
+      setHubCode(suggestHubCode(value));
+    }
+  };
+
+  const handleHubRegionChange = (value: string) => {
+    setHubRegion(value);
+    const preset = SOMALI_REGION_PRESETS.find(
+      (p) => p.region.toLowerCase() === value.trim().toLowerCase()
+    );
+    if (preset && (!editingHub || !hubCoordsTouched)) {
+      setHubLat(String(preset.lat));
+      setHubLng(String(preset.lng));
+    }
+  };
+
+  const handleSaveHub = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmedName = hubName.trim();
+    const trimmedRegion = hubRegion.trim();
+    if (!trimmedName || !trimmedRegion) {
+      setFeedback({
+        tone: 'error',
+        text: tr('Please enter both a city name and region.'),
+      });
+      return;
+    }
+
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const payload = {
+        name: trimmedName,
+        region: trimmedRegion,
+        code: hubCode.trim().toUpperCase(),
+        type: hubType,
+        lat: hubLat.trim() !== '' ? Number(hubLat) : undefined,
+        lng: hubLng.trim() !== '' ? Number(hubLng) : undefined,
+        active: hubActive,
+      };
+
+      const res = editingHub
+        ? await apiRequest<{ hub: SomaliHub; settings: SystemSettings }>(
+            `/api/settings/hubs/${encodeURIComponent(editingHub.id)}`,
+            {
+              method: 'PATCH',
+              body: JSON.stringify(payload),
+            }
+          )
+        : await apiRequest<{ hub: SomaliHub; settings: SystemSettings }>('/api/settings/hubs', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+
+      onSettingsUpdated(res.settings);
+      setShowHubModal(false);
+      setEditingHub(null);
+      setFeedback({
+        tone: 'success',
+        text: editingHub
+          ? tr('Updated operating city {0} ({1}).', res.hub.name, res.hub.region)
+          : tr('Added operating city {0} ({1}) to shipping corridors.', res.hub.name, res.hub.region),
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Unable to save operating city.'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleHubActive = async (hub: SomaliHub) => {
+    const nextActive = !(hub.active !== false);
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ hub: SomaliHub; settings: SystemSettings }>(
+        `/api/settings/hubs/${encodeURIComponent(hub.id)}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ active: nextActive }),
+        }
+      );
+      onSettingsUpdated(res.settings);
+      setFeedback({
+        tone: 'success',
+        text: nextActive
+          ? tr('{0} is now active for shipping dispatches.', res.hub.name)
+          : tr('{0} has been paused for new shipping dispatches.', res.hub.name),
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Unable to update city status.'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteHub = async () => {
+    if (!deletingHub) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ deletedId: string; settings: SystemSettings }>(
+        `/api/settings/hubs/${encodeURIComponent(deletingHub.id)}`,
+        { method: 'DELETE' }
+      );
+      onSettingsUpdated(res.settings);
+      const removedName = deletingHub.name;
+      setDeletingHub(null);
+      setFeedback({
+        tone: 'success',
+        text: tr('Removed {0} from operating shipping cities.', removedName),
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Unable to delete operating city.'),
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const filteredBackups = useMemo(() => {
     const q = backupQuery.trim().toLowerCase();
@@ -290,71 +501,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setAutoDailyBackups(settings.autoDailyBackups);
     setShowCompanyModal(true);
   };
-
-  const openProfileModal = () => {
-    setFullName(user.fullName);
-    setPhone(user.phone);
-    setNewPassword('');
-    setShowNewPassword(false);
-    setCopiedNewPassword(false);
-    setShowProfileModal(true);
-  };
-
-  const handleGeneratePassword = () => {
-    const upper = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
-    const lower = 'abcdefghijkmnopqrstuvwxyz';
-    const digits = '23456789';
-    const symbols = '!@#$%&*?';
-    const all = upper + lower + digits + symbols;
-    const randomIndex = (max: number): number => {
-      const buf = new Uint32Array(1);
-      window.crypto.getRandomValues(buf);
-      return buf[0] % max;
-    };
-    const chars = [
-      upper[randomIndex(upper.length)],
-      upper[randomIndex(upper.length)],
-      lower[randomIndex(lower.length)],
-      lower[randomIndex(lower.length)],
-      digits[randomIndex(digits.length)],
-      digits[randomIndex(digits.length)],
-      symbols[randomIndex(symbols.length)],
-    ];
-    while (chars.length < 14) {
-      chars.push(all[randomIndex(all.length)]);
-    }
-    for (let i = chars.length - 1; i > 0; i--) {
-      const j = randomIndex(i + 1);
-      [chars[i], chars[j]] = [chars[j], chars[i]];
-    }
-    setNewPassword(chars.join(''));
-    setShowNewPassword(true);
-    setCopiedNewPassword(false);
-  };
-
-  const handleCopyNewPassword = async () => {
-    if (!newPassword) return;
-    try {
-      await navigator.clipboard.writeText(newPassword);
-      setCopiedNewPassword(true);
-      window.setTimeout(() => setCopiedNewPassword(false), 1800);
-    } catch {
-      // Clipboard unavailable
-    }
-  };
-
-  const passwordStrength = useMemo(() => {
-    if (!newPassword) return null;
-    let score = 0;
-    if (newPassword.length >= 8) score += 1;
-    if (newPassword.length >= 12) score += 1;
-    if (/[A-Z]/.test(newPassword) && /[a-z]/.test(newPassword)) score += 1;
-    if (/[0-9]/.test(newPassword) && /[^A-Za-z0-9]/.test(newPassword)) score += 1;
-    if (score <= 1) return { level: 1, label: 'Weak', barClass: 'bg-rose-500', textClass: 'text-rose-600 dark:text-rose-400' };
-    if (score === 2) return { level: 2, label: 'Fair', barClass: 'bg-amber-500', textClass: 'text-amber-600 dark:text-amber-400' };
-    if (score === 3) return { level: 3, label: 'Good', barClass: 'bg-sky-500', textClass: 'text-sky-600 dark:text-sky-400' };
-    return { level: 4, label: 'Strong', barClass: 'bg-emerald-500', textClass: 'text-emerald-600 dark:text-emerald-400' };
-  }, [newPassword]);
 
   const handleSaveCompanySettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -384,34 +530,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       setFeedback({
         tone: 'error',
         text: err instanceof Error ? err.message : tr('Unable to save settings.'),
-      });
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleSaveProfile = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await apiRequest<{ user: PublicSystemUser }>('/api/profile', {
-        method: 'PATCH',
-        body: JSON.stringify({
-          fullName,
-          phone,
-          terminal: user.terminal || '',
-          newPassword: newPassword || undefined,
-        }),
-      });
-      setNewPassword('');
-      onUserUpdated(res.user);
-      setShowProfileModal(false);
-      setFeedback({ tone: 'success', text: tr('Personal profile updated.') });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : tr('Unable to update profile.'),
       });
     } finally {
       setBusy(false);
@@ -623,12 +741,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         subtitle={tr('Configure organization identity, appearance, corridor workflow rules, profile security, and encrypted backups.')}
         tabs={[
           { id: 'company', label: tr('Company & Workflow'), icon: Building2 },
-          { id: 'appearance', label: tr('Appearance'), icon: Palette },
           {
-            id: 'profile',
-            label: tr('My Profile'),
-            icon: UserCheck,
+            id: 'regions_cities',
+            label: tr('Regions & Cities'),
+            icon: MapPin,
+            count: operatingHubs.length,
           },
+          { id: 'appearance', label: tr('Appearance'), icon: Palette },
           {
             id: 'cloud_backups',
             label: tr('Cloud & Backups'),
@@ -650,6 +769,16 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <span>{tr('Edit Company Settings')}</span>
               </button>
             )}
+            {activeTab === 'regions_cities' && canEditGeneral && (
+              <button
+                type="button"
+                onClick={openAddHubModal}
+                className={BANNER_GLASS_PRIMARY_BTN}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>{tr('Add City / Hub')}</span>
+              </button>
+            )}
             {activeTab === 'appearance' && (
               <button
                 type="button"
@@ -658,16 +787,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               >
                 <RotateCcw className="h-3.5 w-3.5 text-sky-200" />
                 <span>{tr('Reset Defaults')}</span>
-              </button>
-            )}
-            {activeTab === 'profile' && (
-              <button
-                type="button"
-                onClick={openProfileModal}
-                className={BANNER_GLASS_PRIMARY_BTN}
-              >
-                <Pencil className="h-3.5 w-3.5" />
-                <span>{tr('Edit Profile')}</span>
               </button>
             )}
             {activeTab === 'cloud_backups' && canBackupsWrite && (
@@ -1039,7 +1158,305 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      {/* TAB 2: APPEARANCE (THEME, SYSTEM COLORS, LANGUAGES) */}
+      {/* TAB 2: OPERATING REGIONS & SHIPPING CITIES */}
+      {activeTab === 'regions_cities' && (
+        <div className="space-y-5">
+          {/* Executive KPI Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+            <div className="rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] p-4 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-semibold uppercase tracking-wider">
+                  {tr('Operating Cities')}
+                </span>
+                <MapPin className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                {hubKpis.totalCities}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {tr('Registered freight hubs & towns')}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] p-4 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-semibold uppercase tracking-wider">
+                  {tr('Covered Regions')}
+                </span>
+                <Globe className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                {hubKpis.totalRegions}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {tr('Regions served by dispatch corridors')}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] p-4 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-semibold uppercase tracking-wider">
+                  {tr('Ports & Borders')}
+                </span>
+                <Anchor className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-slate-900 dark:text-slate-100">
+                {hubKpis.portsAndBorders}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {tr('Maritime ports & border crossings')}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] p-4 shadow-2xs">
+              <div className="flex items-center justify-between gap-2 text-slate-500 dark:text-slate-400">
+                <span className="text-[11px] font-semibold uppercase tracking-wider">
+                  {tr('Active for Shipping')}
+                </span>
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              </div>
+              <p className="mt-2 font-mono text-2xl font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                {hubKpis.activeCount}
+              </p>
+              <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                {hubKpis.pausedCount > 0
+                  ? tr('{0} paused from dispatch', hubKpis.pausedCount)
+                  : tr('All cities open for shipping')}
+              </p>
+            </div>
+          </div>
+
+          {/* Search & Region/Type Filter Toolbar */}
+          <PageToolbar
+            meta={tr(
+              'Showing {0} of {1} operating city hub(s)',
+              filteredHubs.length,
+              operatingHubs.length
+            )}
+          >
+            <ToolbarSearch
+              value={hubSearch}
+              onChange={setHubSearch}
+              placeholder={tr('Search city, region, or hub code...')}
+              className="w-full sm:w-80"
+            />
+            <ToolbarSelect
+              ariaLabel={tr('Filter by Region')}
+              value={hubRegionFilter}
+              onChange={setHubRegionFilter}
+            >
+              <option value="All">{tr('All Regions ({0})', hubRegions.length)}</option>
+              {hubRegions.map((reg) => (
+                <option key={reg} value={reg}>
+                  {reg}
+                </option>
+              ))}
+            </ToolbarSelect>
+            <ToolbarSelect
+              ariaLabel={tr('Filter by Hub Type')}
+              value={hubTypeFilter}
+              onChange={(val) => setHubTypeFilter(val as 'all' | 'hub' | 'port' | 'border')}
+            >
+              <option value="all">{tr('All Hub Types')}</option>
+              <option value="hub">{tr('City Hub')}</option>
+              <option value="port">{tr('Seaport')}</option>
+              <option value="border">{tr('Border Crossing')}</option>
+            </ToolbarSelect>
+          </PageToolbar>
+
+          {/* Regions & Cities Enterprise Data Table */}
+          <div className="rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs overflow-x-auto">
+            <table className="w-full text-start text-xs">
+              <thead className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/80 dark:bg-slate-950/60 text-slate-500 dark:text-slate-400">
+                <tr>
+                  <th className="px-4 py-3 font-semibold text-start">{tr('City & Hub Code')}</th>
+                  <th className="px-4 py-3 font-semibold text-start">{tr('Region')}</th>
+                  <th className="px-4 py-3 font-semibold text-start">{tr('Hub Type')}</th>
+                  <th className="px-4 py-3 font-semibold text-start">{tr('GPS Coordinates')}</th>
+                  <th className="px-4 py-3 font-semibold text-start">{tr('Shipping Status')}</th>
+                  <th className="px-4 py-3 font-semibold text-end">{tr('Actions')}</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+                {filteredHubs.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-12 text-center">
+                      <div className="mx-auto flex max-w-sm flex-col items-center gap-2">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 text-slate-400">
+                          <MapPin className="h-5 w-5" />
+                        </div>
+                        <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          {tr('No matching cities or regions')}
+                        </p>
+                        <p className="text-xs text-slate-500 dark:text-slate-400">
+                          {tr('Try adjusting your search filter or add a new operating city to your corridor network.')}
+                        </p>
+                        <div className="mt-1 flex items-center gap-2">
+                          {(hubSearch || hubRegionFilter !== 'All' || hubTypeFilter !== 'all') && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHubSearch('');
+                                setHubRegionFilter('All');
+                                setHubTypeFilter('all');
+                              }}
+                              className="h-8 inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                            >
+                              {tr('Reset Filters')}
+                            </button>
+                          )}
+                          {canEditGeneral && (
+                            <button
+                              type="button"
+                              onClick={openAddHubModal}
+                              className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-3 text-xs font-semibold text-white hover:bg-[#0C3D68] cursor-pointer"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                              <span>{tr('Add City / Hub')}</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                ) : (
+                  filteredHubs.map((hub) => {
+                    const isActive = hub.active !== false;
+                    const isHq =
+                      hub.name.toLowerCase() === settings.headquartersCity.trim().toLowerCase();
+                    return (
+                      <tr
+                        key={hub.id}
+                        className="hover:bg-slate-50/80 dark:hover:bg-slate-900/45 transition-colors"
+                      >
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <div className="flex items-center gap-3">
+                            <div className="h-9 w-9 rounded-lg border border-slate-200/90 dark:border-slate-800 bg-slate-50 dark:bg-slate-900 flex items-center justify-center text-[#0F4C81] dark:text-sky-400 font-mono text-[11px] font-bold shrink-0">
+                              {hub.code}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                  {hub.name}
+                                </span>
+                                {isHq && (
+                                  <span className="text-[10px] font-semibold uppercase tracking-wide text-[#0F4C81] dark:text-sky-400">
+                                    · {tr('HQ')}
+                                  </span>
+                                )}
+                              </div>
+                              <p dir="ltr" className="font-mono text-[11px] text-slate-400 dark:text-slate-500">
+                                {hub.code}
+                              </p>
+                            </div>
+                          </div>
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap font-medium text-slate-700 dark:text-slate-300">
+                          {hub.region}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-300 font-medium">
+                            {hub.type === 'port' ? (
+                              <Anchor className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+                            ) : hub.type === 'border' ? (
+                              <Flag className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                            ) : (
+                              <Building2 className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
+                            )}
+                            <span>
+                              {hub.type === 'port'
+                                ? tr('Seaport')
+                                : hub.type === 'border'
+                                  ? tr('Border Crossing')
+                                  : tr('City Hub')}
+                            </span>
+                          </span>
+                        </td>
+                        <td
+                          dir="ltr"
+                          className="px-4 py-3 whitespace-nowrap font-mono text-[11px] tabular-nums text-slate-600 dark:text-slate-400"
+                        >
+                          {hub.lat.toFixed(4)}, {hub.lng.toFixed(4)}
+                        </td>
+                        <td className="px-4 py-3 whitespace-nowrap">
+                          <span
+                            className={`inline-flex items-center gap-1.5 font-semibold ${
+                              isActive
+                                ? 'text-emerald-700 dark:text-emerald-400'
+                                : 'text-amber-700 dark:text-amber-400'
+                            }`}
+                          >
+                            {isActive ? (
+                              <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <PauseCircle className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span>{isActive ? tr('Active') : tr('Paused')}</span>
+                          </span>
+                        </td>
+                        <td className="px-4 py-3 text-end whitespace-nowrap">
+                          {canEditGeneral ? (
+                            <div className="inline-flex items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => void handleToggleHubActive(hub)}
+                                title={
+                                  isActive
+                                    ? tr('Pause city for new shipments')
+                                    : tr('Activate city for shipping')
+                                }
+                                aria-label={
+                                  isActive
+                                    ? tr('Pause {0}', hub.name)
+                                    : tr('Activate {0}', hub.name)
+                                }
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-amber-700 dark:hover:text-amber-400 hover:bg-amber-50 dark:hover:bg-amber-950/30 hover:border-amber-300 dark:hover:border-amber-800 disabled:opacity-50 transition-all cursor-pointer shadow-2xs"
+                              >
+                                {isActive ? (
+                                  <PauseCircle className="h-4 w-4" />
+                                ) : (
+                                  <PlayCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => openEditHubModal(hub)}
+                                title={tr('Edit city & region details')}
+                                aria-label={tr('Edit {0}', hub.name)}
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/25 hover:border-[#0F4C81]/30 disabled:opacity-50 transition-all cursor-pointer shadow-2xs"
+                              >
+                                <Pencil className="h-4 w-4" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={busy || operatingHubs.length <= 1}
+                                onClick={() => setDeletingHub(hub)}
+                                title={tr('Delete operating city')}
+                                aria-label={tr('Delete {0}', hub.name)}
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-rose-700 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300 dark:hover:border-rose-800 disabled:opacity-40 transition-all cursor-pointer shadow-2xs"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                              {tr('Read only')}
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 3: APPEARANCE (THEME, SYSTEM COLORS, LANGUAGES) */}
       {activeTab === 'appearance' && (
         <div className="space-y-6">
           {/* Section A: Theme Mode (Light / Dark / System) */}
@@ -1352,75 +1769,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      {/* TAB 3: PERSONAL PROFILE & BIOMETRIC PASSKEYS */}
-      {activeTab === 'profile' && (
-        <div className="space-y-6">
-          {/* Section A: Operator Profile & Credentials */}
-          <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
-            <div className="xl:col-span-4 space-y-1.5">
-              <div className="flex items-center gap-2">
-                <UserCheck className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {tr('Operator Profile & Credentials')}
-                </h3>
-              </div>
-              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {tr('Your personal contact details, assigned corridor terminal, role authorization, and sign-in password.')}
-              </p>
-            </div>
-
-            <div className="xl:col-span-8 rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center gap-3.5">
-                <div className="h-11 w-11 rounded-xl bg-[#0F4C81]/10 dark:bg-sky-500/15 text-[#0F4C81] dark:text-sky-300 flex items-center justify-center font-display font-bold text-sm shrink-0">
-                  {getInitials(user.fullName)}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                    {user.fullName}
-                  </p>
-                  <p className="mt-0.5 font-mono text-xs text-slate-500 dark:text-slate-400 truncate">
-                    <span dir="ltr">@{user.username}</span> · {user.roleName}
-                  </p>
-                </div>
-              </div>
-
-              <dl className="grid grid-cols-1 sm:grid-cols-3 gap-x-6 gap-y-5 p-5 text-xs">
-                <div>
-                  <dt className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    <Phone className="h-3.5 w-3.5 text-slate-400" />
-                    <span>{tr('Contact Phone')}</span>
-                  </dt>
-                  <dd dir="ltr" className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100 tabular-nums text-start">
-                    {user.phone || '—'}
-                  </dd>
-                </div>
-
-                <div>
-                  <dt className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                    <span>{tr('Assigned Terminal')}</span>
-                  </dt>
-                  <dd className="mt-1 font-medium text-slate-900 dark:text-slate-100">
-                    {user.terminal || '—'}
-                  </dd>
-                </div>
-
-                <div>
-                  <dt className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                    <ShieldCheck className="h-3.5 w-3.5 text-slate-400" />
-                    <span>{tr('Access Role')}</span>
-                  </dt>
-                  <dd className="mt-1 font-medium text-slate-900 dark:text-slate-100">
-                    {user.roleName}
-                  </dd>
-                </div>
-              </dl>
-            </div>
-          </section>
-        </div>
-      )}
-
-      {/* TAB 3: FIREBASE CLOUD SYNC & DISASTER RECOVERY BACKUPS */}
+      {/* TAB 4: FIREBASE CLOUD SYNC & DISASTER RECOVERY BACKUPS */}
       {activeTab === 'cloud_backups' && (
         <div className="space-y-6">
           {/* Section A: Direct Server-Side Cloud Firestore Sync (No Google Auth Required) */}
@@ -1787,9 +2136,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 onChange={(e) => setHeadquartersCity(e.target.value)}
                 className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
               >
-                {SOMALI_HUBS.map((h) => (
+                {operatingHubs.map((h) => (
                   <option key={h.id} value={h.name}>
-                    {h.name}
+                    {h.name} ({h.region})
                   </option>
                 ))}
               </select>
@@ -1894,161 +2243,216 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </form>
       </FormModal>
 
-      {/* POPUP MODAL 2: EDIT MY PROFILE & CREDENTIALS */}
+      {/* POPUP MODAL 2: ADD / EDIT OPERATING CITY & REGION */}
       <FormModal
-        open={showProfileModal}
-        onClose={() => setShowProfileModal(false)}
-        title={tr('Edit My Profile & Credentials')}
-        subtitle={tr('Account @{0} · {1}', user.username, user.roleName)}
-        icon={<UserCheck className="h-4 w-4" />}
-        size="sm"
+        open={showHubModal}
+        onClose={() => {
+          setShowHubModal(false);
+          setEditingHub(null);
+        }}
+        title={editingHub ? tr('Edit Operating City & Region') : tr('Add Operating City & Region')}
+        subtitle={tr(
+          'Cities added here immediately appear across dispatch corridors, load requests, fleet hubs, and warehouses.'
+        )}
+        icon={<MapPin className="h-4 w-4" />}
+        size="md"
       >
-        <form onSubmit={handleSaveProfile} className="space-y-4 text-xs">
-          <div className="space-y-3">
+        <form onSubmit={handleSaveHub} className="space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             <div>
-              <label
-                htmlFor="profile-fullname"
-                className="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5"
-              >
-                {tr('Full Name')}
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {tr('City / Hub Name')}
               </label>
               <input
-                id="profile-fullname"
                 type="text"
                 required
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                className="w-full h-10 rounded-xl border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/50 dark:bg-slate-950 px-3.5 text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-950 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/15 focus:outline-none transition-all"
+                value={hubName}
+                onChange={(e) => handleHubNameChange(e.target.value)}
+                placeholder={tr('e.g. Boosaaso, Gaalkacyo, Laascaanood')}
+                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
               />
             </div>
-
             <div>
-              <label
-                htmlFor="profile-phone"
-                className="block font-semibold text-slate-700 dark:text-slate-200 mb-1.5"
-              >
-                {tr('Phone')}
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {tr('Region (Gobol)')}
               </label>
-              <div className="relative">
-                <Phone className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                <input
-                  id="profile-phone"
-                  dir="ltr"
-                  type="tel"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  className="w-full h-10 rounded-xl border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/50 dark:bg-slate-950 ps-9 pe-3.5 font-mono text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-950 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/15 focus:outline-none transition-all"
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-slate-50/70 dark:bg-slate-900/50 p-3.5 space-y-2.5">
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <label
-                htmlFor="profile-new-password"
-                className="font-semibold text-slate-800 dark:text-slate-200 flex items-center gap-1.5"
-              >
-                <KeyRound className="h-3.5 w-3.5 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]" />
-                <span>{tr('New Password')}</span>
-                <span className="font-normal text-[11px] text-slate-400 dark:text-slate-500">
-                  ({tr('Optional · min 8 chars')})
-                </span>
-              </label>
-              <button
-                type="button"
-                onClick={handleGeneratePassword}
-                className="h-7 inline-flex items-center gap-1.5 rounded-lg border border-[var(--brand-primary)]/25 dark:border-[var(--brand-dark-accent)]/30 bg-white dark:bg-slate-900 px-2.5 text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/10 active:scale-[0.98] transition-all cursor-pointer"
-              >
-                <Wand2 className="h-3 w-3" />
-                <span>{tr('Generate Password')}</span>
-              </button>
-            </div>
-
-            <div className="relative">
               <input
-                id="profile-new-password"
-                dir="ltr"
-                type={showNewPassword ? 'text' : 'password'}
-                minLength={8}
-                autoComplete="new-password"
-                value={newPassword}
-                onChange={(e) => {
-                  setNewPassword(e.target.value);
-                  setCopiedNewPassword(false);
-                }}
-                placeholder={tr('Leave blank to keep existing password')}
-                className={`w-full h-10 rounded-xl border border-slate-300/90 dark:border-slate-700/90 bg-white dark:bg-slate-950 ps-3.5 ${
-                  newPassword ? 'pe-20' : 'pe-10'
-                } font-mono text-sm text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-xs placeholder:text-slate-400 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-2 focus:ring-[var(--brand-primary)]/15 focus:outline-none transition-all`}
+                type="text"
+                required
+                list="somali-regions-list"
+                value={hubRegion}
+                onChange={(e) => handleHubRegionChange(e.target.value)}
+                placeholder={tr('Select or type region name')}
+                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
               />
-              <div className="absolute end-1.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
-                {newPassword && (
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyNewPassword()}
-                    title={copiedNewPassword ? tr('Copied') : tr('Copy password')}
-                    aria-label={copiedNewPassword ? tr('Copied') : tr('Copy password')}
-                    className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer"
-                  >
-                    {copiedNewPassword ? (
-                      <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" />
-                    )}
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => setShowNewPassword((prev) => !prev)}
-                  title={showNewPassword ? tr('Hide password') : tr('Show password')}
-                  aria-label={showNewPassword ? tr('Hide password') : tr('Show password')}
-                  className="h-7 w-7 inline-flex items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors cursor-pointer"
-                >
-                  {showNewPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                </button>
-              </div>
+              <datalist id="somali-regions-list">
+                {SOMALI_REGION_PRESETS.map((preset) => (
+                  <option key={preset.region} value={preset.region} />
+                ))}
+              </datalist>
             </div>
-
-            {passwordStrength && (
-              <div className="flex items-center justify-between gap-3 pt-0.5">
-                <div className="flex-1 grid grid-cols-4 gap-1">
-                  {[1, 2, 3, 4].map((step) => (
-                    <div
-                      key={step}
-                      className={`h-1 rounded-full transition-colors ${
-                        step <= passwordStrength.level
-                          ? passwordStrength.barClass
-                          : 'bg-slate-200 dark:bg-slate-800'
-                      }`}
-                    />
-                  ))}
-                </div>
-                <span className={`text-[11px] font-semibold ${passwordStrength.textClass}`}>
-                  {tr(passwordStrength.label)}
-                </span>
-              </div>
-            )}
           </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {tr('Short Hub Code (2–5 letters)')}
+              </label>
+              <input
+                type="text"
+                dir="ltr"
+                maxLength={5}
+                value={hubCode}
+                onChange={(e) => {
+                  setHubCode(e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, ''));
+                  setHubCodeTouched(true);
+                }}
+                placeholder="MGQ"
+                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 font-mono text-sm uppercase text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {tr('Hub Classification')}
+              </label>
+              <select
+                value={hubType}
+                onChange={(e) => setHubType(e.target.value as SomaliHub['type'])}
+                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
+              >
+                <option value="hub">{tr('City Hub')}</option>
+                <option value="port">{tr('Seaport')}</option>
+                <option value="border">{tr('Border Crossing')}</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {tr('Latitude (Optional GPS)')}
+              </label>
+              <input
+                type="number"
+                step="0.0001"
+                min={-90}
+                max={90}
+                dir="ltr"
+                value={hubLat}
+                onChange={(e) => {
+                  setHubLat(e.target.value);
+                  setHubCoordsTouched(true);
+                }}
+                placeholder="2.0469"
+                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+            <div>
+              <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+                {tr('Longitude (Optional GPS)')}
+              </label>
+              <input
+                type="number"
+                step="0.0001"
+                min={-180}
+                max={180}
+                dir="ltr"
+                value={hubLng}
+                onChange={(e) => {
+                  setHubLng(e.target.value);
+                  setHubCoordsTouched(true);
+                }}
+                placeholder="45.3182"
+                className="w-full h-10 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 font-mono text-sm text-slate-900 dark:text-slate-100 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none"
+              />
+            </div>
+          </div>
+
+          <label className="flex items-center justify-between gap-4 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/50 px-3.5 py-3 cursor-pointer">
+            <div>
+              <p className="font-semibold text-slate-800 dark:text-slate-200">
+                {tr('Active for Shipping Operations')}
+              </p>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {tr('When enabled, dispatchers and shippers can select this city as an origin or destination.')}
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={hubActive}
+              onChange={(e) => setHubActive(e.target.checked)}
+              className="h-4 w-4 accent-[#0F4C81] shrink-0"
+            />
+          </label>
 
           <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <button
               type="button"
-              onClick={() => setShowProfileModal(false)}
-              className="h-9.5 rounded-xl border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              onClick={() => {
+                setShowHubModal(false);
+                setEditingHub(null);
+              }}
+              className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
             >
               {tr('Cancel')}
             </button>
             <button
               type="submit"
               disabled={busy}
-              className="h-9.5 inline-flex items-center gap-1.5 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] px-5 text-xs font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{busy ? tr('Updating...') : tr('Update My Profile')}</span>
+              <span>
+                {busy
+                  ? tr('Saving...')
+                  : editingHub
+                    ? tr('Save City Changes')
+                    : tr('Add Operating City')}
+              </span>
             </button>
           </div>
         </form>
+      </FormModal>
+
+      {/* POPUP MODAL 4: DELETE OPERATING CITY CONFIRMATION */}
+      <FormModal
+        open={Boolean(deletingHub)}
+        onClose={() => setDeletingHub(null)}
+        title={tr('Delete Operating City')}
+        subtitle={
+          deletingHub
+            ? `${deletingHub.name} (${deletingHub.code}) · ${deletingHub.region}`
+            : undefined
+        }
+        icon={<AlertTriangle className="h-4 w-4 text-rose-600 dark:text-rose-400" />}
+        size="sm"
+      >
+        <div className="space-y-4 text-xs">
+          <div className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 p-3.5 text-rose-900 dark:text-rose-200 leading-relaxed">
+            {tr(
+              'Are you sure you want to remove {0} from the operating corridor network? Existing shipment history will remain intact, but this city will no longer appear in new dispatch dropdowns.',
+              deletingHub?.name || ''
+            )}
+          </div>
+          <div className="flex justify-end gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setDeletingHub(null)}
+              className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {tr('Cancel')}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleDeleteHub()}
+              className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-4 text-xs font-semibold text-white hover:bg-rose-700 disabled:opacity-50 cursor-pointer"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{busy ? tr('Deleting...') : tr('Confirm Delete')}</span>
+            </button>
+          </div>
+        </div>
       </FormModal>
     </div>
   );

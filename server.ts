@@ -29,6 +29,8 @@ import {
   getHubByName,
   haversineDistanceKm,
   interpolateCoords,
+  resolveOperatingHubs,
+  SOMALI_REGION_PRESETS,
   VEHICLE_DEFAULT_CAPACITY,
   VEHICLE_TYPES,
 } from './src/lib/somaliaCorridors.ts';
@@ -596,8 +598,8 @@ app.post('/api/shipments', requirePermission('map', 'live_tracking', 'write'), (
     res.status(400).json({ error: 'Origin, destination, and cargo title are required.' });
     return;
   }
-  const originHub = getHubByName(body.originCity);
-  const destHub = getHubByName(body.destinationCity);
+  const originHub = getHubByName(body.originCity, db.settings.operatingHubs);
+  const destHub = getHubByName(body.destinationCity, db.settings.operatingHubs);
   const distanceKm = haversineDistanceKm(originHub, destHub);
   const vehicle = body.vehicleId ? db.vehicles.find((v) => v.id === body.vehicleId) : undefined;
   const nowIso = new Date().toISOString();
@@ -951,6 +953,102 @@ app.patch('/api/customers/:id/verify', requirePermission('customers', 'directory
   res.json({ customer });
 });
 
+app.patch('/api/customers/:id', requirePermission('customers', 'directory', 'update'), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const customer = db.customers.find((c) => c.id === req.params.id);
+  if (!customer) {
+    res.status(404).json({ error: 'Customer company not found.' });
+    return;
+  }
+
+  const body = req.body as Partial<CustomerCompany>;
+  const companyName = typeof body.companyName === 'string' ? body.companyName.trim().slice(0, 140) : '';
+  const contactName = typeof body.contactName === 'string' ? body.contactName.trim().slice(0, 120) : '';
+  const city = typeof body.city === 'string' ? body.city.trim().slice(0, 80) : '';
+  if (!companyName || !contactName || !city) {
+    res.status(400).json({ error: 'Company name, contact name, and city are required.' });
+    return;
+  }
+
+  const previousName = customer.companyName;
+  customer.companyName = companyName;
+  customer.contactName = contactName;
+  customer.city = city;
+  if (typeof body.email === 'string') customer.email = body.email.trim().slice(0, 160);
+  if (typeof body.phone === 'string') customer.phone = body.phone.trim().slice(0, 40);
+  if (typeof body.industry === 'string') customer.industry = body.industry.trim().slice(0, 100) || 'General Freight';
+  if (typeof body.registrationCode === 'string' && body.registrationCode.trim()) {
+    customer.registrationCode = body.registrationCode.trim().slice(0, 60);
+  }
+  if (typeof body.verified === 'boolean') {
+    customer.verified = body.verified;
+  }
+
+  if (previousName !== customer.companyName) {
+    for (const lr of db.loadRequests) {
+      if (lr.customerId === customer.id) {
+        lr.customerName = customer.companyName;
+      }
+    }
+  }
+
+  appendHistoryAction(db, {
+    module: 'Customers',
+    action: 'CUSTOMER_UPDATED',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: customer.registrationCode,
+    summary: `Updated shipper company ${customer.companyName} (${customer.city}).`,
+  });
+  appendAuditLog(db, {
+    actionType: 'UPDATE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `customers/${customer.id}`,
+    summary: `Updated shipper profile for ${customer.companyName}.`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
+  saveDb(db);
+  res.json({ customer });
+});
+
+app.delete('/api/customers/:id', requirePermission('customers', 'directory', 'update'), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const idx = db.customers.findIndex((c) => c.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Customer company not found.' });
+    return;
+  }
+
+  const [removed] = db.customers.splice(idx, 1);
+  appendHistoryAction(db, {
+    module: 'Customers',
+    action: 'CUSTOMER_DELETED',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: removed.registrationCode,
+    summary: `Deleted shipper company ${removed.companyName} (${removed.city}).`,
+  });
+  appendAuditLog(db, {
+    actionType: 'DELETE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `customers/${removed.id}`,
+    summary: `Removed shipper company ${removed.companyName} from directory.`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
+  saveDb(db);
+  res.json({ ok: true, deletedId: removed.id });
+});
+
 app.get('/api/load-requests', requireAuth, (req: AuthedRequest, res) => {
   const db = loadDb();
   const perms = req.auth!.effectiveRole.permissions;
@@ -994,8 +1092,8 @@ app.post('/api/load-requests', requireAuth, (req: AuthedRequest, res) => {
     requestCode,
     customerId: matchedCustomer?.id || 'cust-direct',
     customerName: body.customerName?.trim() || matchedCustomer?.companyName || user.fullName,
-    originCity: getHubByName(body.originCity).name,
-    destinationCity: getHubByName(body.destinationCity).name,
+    originCity: getHubByName(body.originCity, db.settings.operatingHubs).name,
+    destinationCity: getHubByName(body.destinationCity, db.settings.operatingHubs).name,
     cargoTitle: body.cargoTitle.trim(),
     cargoDescription: body.cargoDescription?.trim() || '',
     packageCount: Math.max(1, Number(body.packageCount) || 1),
@@ -1120,8 +1218,8 @@ app.post('/api/vehicles', requirePermission('fleet', 'registry', 'write'), (req:
     driverName: body.driverName.trim(),
     driverPhone: body.driverPhone?.trim() || '+252 63 500 0000',
     carrierName: body.carrierName?.trim() || db.settings.companyName,
-    homeHub: getHubByName(body.homeHub || 'Muqdisho').name,
-    currentHub: getHubByName(body.currentHub || body.homeHub || 'Muqdisho').name,
+    homeHub: getHubByName(body.homeHub || 'Muqdisho', db.settings.operatingHubs).name,
+    currentHub: getHubByName(body.currentHub || body.homeHub || 'Muqdisho', db.settings.operatingHubs).name,
     availability: body.availability === 'Maintenance' ? 'Maintenance' : 'Available',
     gpsDeviceId: body.gpsDeviceId?.trim() || `GPS-HORN-${Math.floor(200 + Math.random() * 799)}`,
     lastServiceDate: body.lastServiceDate || new Date().toISOString().slice(0, 10),
@@ -1152,7 +1250,7 @@ app.patch('/api/vehicles/:id', requirePermission('fleet', 'registry', 'update'),
   if (body.availability && ['Available', 'On-Trip', 'Maintenance'].includes(body.availability)) {
     vehicle.availability = body.availability;
   }
-  if (body.currentHub) vehicle.currentHub = getHubByName(body.currentHub).name;
+  if (body.currentHub) vehicle.currentHub = getHubByName(body.currentHub, db.settings.operatingHubs).name;
   if (body.driverName?.trim()) vehicle.driverName = body.driverName.trim();
   if (body.driverPhone?.trim()) vehicle.driverPhone = body.driverPhone.trim();
   if (body.lastServiceDate) vehicle.lastServiceDate = body.lastServiceDate;
@@ -1282,8 +1380,8 @@ app.post(
     lr.status = 'Assigned';
     lr.updatedAt = nowIso;
 
-    const originHub = getHubByName(lr.originCity);
-    const destHub = getHubByName(lr.destinationCity);
+    const originHub = getHubByName(lr.originCity, db.settings.operatingHubs);
+    const destHub = getHubByName(lr.destinationCity, db.settings.operatingHubs);
     const distanceKm = haversineDistanceKm(originHub, destHub);
     const trackingCode = generateTrackingCode(db);
     const initialShipStatus: ShipmentStatus = db.settings.autoDispatchShipmentOnAccept
@@ -1517,7 +1615,7 @@ app.post('/api/inventory', requirePermission('inventory', 'stock', 'write'), (re
     sku: skuUpper,
     name: body.name.trim(),
     category: body.category?.trim() || 'General Cargo',
-    hubCity: getHubByName(body.hubCity).name,
+    hubCity: getHubByName(body.hubCity, db.settings.operatingHubs).name,
     warehouseZone: body.warehouseZone?.trim() || 'Main Bay 1',
     unit: body.unit?.trim() || 'units',
     quantityOnHand: Math.max(0, Number(body.quantityOnHand) || 0),
@@ -1621,7 +1719,7 @@ app.post('/api/webhooks/inventory/store-command', (req: AuthedRequest, res) => {
       sku: skuUpper,
       name: name?.trim() || `WMS Item ${skuUpper}`,
       category: 'WMS Synced',
-      hubCity: getHubByName(hubCity || 'Muqdisho').name,
+      hubCity: getHubByName(hubCity || 'Muqdisho', db.settings.operatingHubs).name,
       warehouseZone: 'Inbound Dock',
       unit: 'units',
       quantityOnHand: Math.max(0, Number(quantityOnHand ?? delta ?? 0)),
@@ -2197,6 +2295,240 @@ app.patch('/api/settings', requirePermission('settings', 'general', 'update'), (
   });
   saveDb(db);
   res.json({ settings: db.settings });
+});
+
+app.post('/api/settings/hubs', requirePermission('settings', 'general', 'update'), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const body = req.body as {
+    name?: string;
+    region?: string;
+    code?: string;
+    type?: 'port' | 'hub' | 'border';
+    lat?: number | string;
+    lng?: number | string;
+    active?: boolean;
+  };
+
+  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : '';
+  const region = typeof body.region === 'string' ? body.region.trim().slice(0, 80) : '';
+  const rawCode = typeof body.code === 'string' ? body.code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 10) : '';
+  if (!name || !region) {
+    res.status(400).json({ error: 'City name and region (Gobol) are required.' });
+    return;
+  }
+
+  const currentHubs = [...resolveOperatingHubs(db.settings.operatingHubs)];
+  const derivedCode =
+    rawCode ||
+    name
+      .replace(/[^A-Za-z]/g, '')
+      .slice(0, 3)
+      .toUpperCase() ||
+    `H${Math.floor(10 + Math.random() * 89)}`;
+
+  if (currentHubs.some((h) => h.name.toLowerCase() === name.toLowerCase())) {
+    res.status(409).json({ error: `City "${name}" already exists in operating areas.` });
+    return;
+  }
+  if (currentHubs.some((h) => h.code.toLowerCase() === derivedCode.toLowerCase())) {
+    res.status(409).json({ error: `Hub code "${derivedCode}" is already in use.` });
+    return;
+  }
+
+  const regionPreset = SOMALI_REGION_PRESETS.find((r) => r.region.toLowerCase() === region.toLowerCase());
+  const parsedLat = body.lat !== undefined && body.lat !== '' ? Number(body.lat) : regionPreset?.lat ?? 5.1521;
+  const parsedLng = body.lng !== undefined && body.lng !== '' ? Number(body.lng) : regionPreset?.lng ?? 46.1996;
+  if (!Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90 || !Number.isFinite(parsedLng) || parsedLng < -180 || parsedLng > 180) {
+    res.status(400).json({ error: 'GPS coordinates must be valid latitude (-90 to 90) and longitude (-180 to 180).' });
+    return;
+  }
+
+  const hubType: 'port' | 'hub' | 'border' =
+    body.type === 'port' || body.type === 'border' ? body.type : 'hub';
+
+  const newHub = {
+    id: `hub-${crypto.randomUUID().slice(0, 8)}`,
+    name,
+    region,
+    code: derivedCode,
+    type: hubType,
+    lat: Number(parsedLat.toFixed(4)),
+    lng: Number(parsedLng.toFixed(4)),
+    active: typeof body.active === 'boolean' ? body.active : true,
+  };
+
+  currentHubs.push(newHub);
+  db.settings = {
+    ...db.settings,
+    operatingHubs: currentHubs,
+    updatedAt: new Date().toISOString(),
+  };
+
+  appendHistoryAction(db, {
+    module: 'Settings',
+    action: 'OPERATING_HUB_ADDED',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: newHub.code,
+    summary: `Added operating city ${newHub.name} (${newHub.region}) to shipping network.`,
+  });
+  appendAuditLog(db, {
+    actionType: 'CREATE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `settings/hubs/${newHub.id}`,
+    summary: `Added operating hub ${newHub.name} in ${newHub.region}.`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
+  saveDb(db);
+  res.status(201).json({ hub: newHub, settings: db.settings });
+});
+
+app.patch('/api/settings/hubs/:id', requirePermission('settings', 'general', 'update'), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const currentHubs = [...resolveOperatingHubs(db.settings.operatingHubs)];
+  const idx = currentHubs.findIndex((h) => h.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Operating city/hub not found.' });
+    return;
+  }
+
+  const existing = currentHubs[idx];
+  const body = req.body as {
+    name?: string;
+    region?: string;
+    code?: string;
+    type?: 'port' | 'hub' | 'border';
+    lat?: number | string;
+    lng?: number | string;
+    active?: boolean;
+  };
+
+  const name = typeof body.name === 'string' ? body.name.trim().slice(0, 80) : existing.name;
+  const region = typeof body.region === 'string' ? body.region.trim().slice(0, 80) : existing.region;
+  const code =
+    typeof body.code === 'string' && body.code.trim()
+      ? body.code.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 10)
+      : existing.code;
+
+  if (!name || !region || !code) {
+    res.status(400).json({ error: 'City name, region, and hub code are required.' });
+    return;
+  }
+
+  if (currentHubs.some((h) => h.id !== existing.id && h.name.toLowerCase() === name.toLowerCase())) {
+    res.status(409).json({ error: `City "${name}" already exists in operating areas.` });
+    return;
+  }
+  if (currentHubs.some((h) => h.id !== existing.id && h.code.toLowerCase() === code.toLowerCase())) {
+    res.status(409).json({ error: `Hub code "${code}" is already in use.` });
+    return;
+  }
+
+  const parsedLat = body.lat !== undefined && body.lat !== '' ? Number(body.lat) : existing.lat;
+  const parsedLng = body.lng !== undefined && body.lng !== '' ? Number(body.lng) : existing.lng;
+  if (!Number.isFinite(parsedLat) || parsedLat < -90 || parsedLat > 90 || !Number.isFinite(parsedLng) || parsedLng < -180 || parsedLng > 180) {
+    res.status(400).json({ error: 'GPS coordinates must be valid latitude (-90 to 90) and longitude (-180 to 180).' });
+    return;
+  }
+
+  const nextActive = typeof body.active === 'boolean' ? body.active : existing.active !== false;
+  if (!nextActive && currentHubs.filter((h) => h.id !== existing.id && h.active !== false).length === 0) {
+    res.status(400).json({ error: 'At least one operating city must remain active for shipping.' });
+    return;
+  }
+
+  const updated = {
+    ...existing,
+    name,
+    region,
+    code,
+    type: body.type === 'port' || body.type === 'border' || body.type === 'hub' ? body.type : existing.type,
+    lat: Number(parsedLat.toFixed(4)),
+    lng: Number(parsedLng.toFixed(4)),
+    active: nextActive,
+  };
+
+  currentHubs[idx] = updated;
+  db.settings = {
+    ...db.settings,
+    operatingHubs: currentHubs,
+    updatedAt: new Date().toISOString(),
+  };
+
+  appendHistoryAction(db, {
+    module: 'Settings',
+    action: 'OPERATING_HUB_UPDATED',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: updated.code,
+    summary: `Updated operating city ${updated.name} (${updated.region}).`,
+  });
+  appendAuditLog(db, {
+    actionType: 'UPDATE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `settings/hubs/${updated.id}`,
+    summary: `Updated operating hub ${updated.name} (${updated.region}).`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
+  saveDb(db);
+  res.json({ hub: updated, settings: db.settings });
+});
+
+app.delete('/api/settings/hubs/:id', requirePermission('settings', 'general', 'update'), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const currentHubs = [...resolveOperatingHubs(db.settings.operatingHubs)];
+  if (currentHubs.length <= 1) {
+    res.status(400).json({ error: 'Cannot delete the last operating city in the shipping network.' });
+    return;
+  }
+  const idx = currentHubs.findIndex((h) => h.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Operating city/hub not found.' });
+    return;
+  }
+
+  const [removed] = currentHubs.splice(idx, 1);
+  if (currentHubs.every((h) => h.active === false)) {
+    currentHubs[0] = { ...currentHubs[0], active: true };
+  }
+  db.settings = {
+    ...db.settings,
+    operatingHubs: currentHubs,
+    updatedAt: new Date().toISOString(),
+  };
+
+  appendHistoryAction(db, {
+    module: 'Settings',
+    action: 'OPERATING_HUB_DELETED',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: removed.code,
+    summary: `Removed operating city ${removed.name} (${removed.region}) from shipping network.`,
+  });
+  appendAuditLog(db, {
+    actionType: 'DELETE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `settings/hubs/${removed.id}`,
+    summary: `Deleted operating hub ${removed.name} (${removed.region}).`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
+  saveDb(db);
+  res.json({ ok: true, deletedId: removed.id, settings: db.settings });
 });
 
 app.patch('/api/profile', requireAuth, (req: AuthedRequest, res) => {
