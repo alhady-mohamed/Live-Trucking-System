@@ -1,14 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   CheckCircle2,
+  Clock,
   CloudOff,
+  Database,
   Download,
   Eraser,
+  Eye,
   FileSignature,
+  FileText,
   MapPin,
+  Package,
   Paperclip,
   RefreshCw,
+  Truck,
   Upload,
+  User,
 } from 'lucide-react';
 import type {
   EpodAttachment,
@@ -58,7 +65,7 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
   onDataChanged,
   onSyncQueue,
 }) => {
-  const { locale, tr, tStatus } = useTranslation();
+  const { locale, tr, tStatus, tVal } = useTranslation();
   const isOnline = useOnlineStatus();
   const canCapture = hasPermission(permissions, 'epod', 'capture', 'write');
   const [activeTab, setActiveTab] = useState<'capture' | 'receipts'>(
@@ -97,6 +104,9 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
   const [attachmentType, setAttachmentType] = useState<EpodAttachmentType>('bol');
   const [attachments, setAttachments] = useState<EpodAttachment[]>([]);
   const [showCaptureModal, setShowCaptureModal] = useState(false);
+  const [showOfflineQueueModal, setShowOfflineQueueModal] = useState(false);
+  const [viewingShipment, setViewingShipment] = useState<Shipment | null>(null);
+  const [viewingEpod, setViewingEpod] = useState<EpodSubmission | null>(null);
   const [hasSignature, setHasSignature] = useState(false);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -364,7 +374,22 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
 
       {activeTab === 'capture' && canCapture && (
         <div className="space-y-4">
-          <PageToolbar meta={tr('{0} active shipment(s) ready', filteredOpenShipments.length)}>
+          <PageToolbar
+            meta={tr('{0} active shipment(s) ready', filteredOpenShipments.length)}
+            actions={
+              <button
+                type="button"
+                onClick={() => setShowOfflineQueueModal(true)}
+                className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-slate-200/85 dark:border-white/20 bg-white/70 dark:bg-white/[0.08] px-3 text-xs font-semibold text-slate-700 dark:text-slate-100 hover:bg-white dark:hover:bg-white/[0.14] hover:border-[#0F4C81]/30 dark:hover:border-sky-400/40 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Database className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
+                <span>{tr('Offline Sync Queue')}</span>
+                <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-300">
+                  ({pendingQueue.length})
+                </span>
+              </button>
+            }
+          >
             <ToolbarSearch
               value={epodQuery}
               onChange={setEpodQuery}
@@ -373,9 +398,8 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
             />
           </PageToolbar>
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-            {/* Active Shipments Awaiting Delivery Sign-Off */}
-            <div className="lg:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
+          {/* Active Shipments Awaiting Delivery Sign-Off */}
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
               <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800">
                 <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
                   {tr('Active Deliveries Ready for ePOD ({0})', filteredOpenShipments.length)}
@@ -394,11 +418,20 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
                   filteredOpenShipments.map((s) => (
                   <div
                     key={s.id}
-                    className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setViewingShipment(s)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setViewingShipment(s);
+                      }
+                    }}
+                    className="px-5 py-4 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors cursor-pointer group"
                   >
-                    <div className="space-y-0.5">
+                    <div className="space-y-0.5 min-w-0">
                       <div className="flex items-center gap-2 text-xs">
-                        <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#0F4C81] dark:group-hover:text-sky-400 transition-colors">
                           {s.trackingCode}
                         </span>
                         <span className="text-slate-400">·</span>
@@ -415,45 +448,36 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
                         {s.cargoTitle} · {tr('Driver')}: {s.driverName} · {s.customerName}
                       </p>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => openCaptureModal(s.id)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F4C81] text-[#0F4C81] dark:text-sky-400 dark:border-sky-500 px-3.5 py-2 text-xs font-semibold hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/20 cursor-pointer shrink-0"
-                    >
-                      <FileSignature className="h-3.5 w-3.5" />
-                      <span>{tr('Capture ePOD')}</span>
-                    </button>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setViewingShipment(s);
+                        }}
+                        title={tr('View delivery & shipment details')}
+                        aria-label={tr('View details for {0}', s.trackingCode)}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/20 hover:border-[#0F4C81]/30 transition-colors cursor-pointer"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>{tr('View')}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openCaptureModal(s.id);
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F4C81] text-[#0F4C81] dark:text-sky-400 dark:border-sky-500 px-3.5 py-2 text-xs font-semibold hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/20 cursor-pointer shrink-0"
+                      >
+                        <FileSignature className="h-3.5 w-3.5" />
+                        <span>{tr('Capture ePOD')}</span>
+                      </button>
+                    </div>
                   </div>
                 ))
               )}
             </div>
-          </div>
-
-          {/* Pending Offline Queue Column */}
-          <div className="lg:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 space-y-3">
-            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {tr('IndexedDB Offline Sync Queue')}
-            </h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              {tr('Each delivery submission carries an idempotent mutation key so re-syncing across intermittent highway networks never creates duplicates.')}
-            </p>
-            {pendingQueue.length === 0 ? (
-              <p className="pt-2 text-xs text-emerald-700 dark:text-emerald-400 font-medium">
-                {tr('All driver ePOD submissions are synchronized with the central server.')}
-              </p>
-            ) : (
-              <div className="divide-y divide-slate-200 dark:divide-slate-800 pt-2">
-                {pendingQueue.map((item) => (
-                  <div key={item.clientMutationId} className="py-2.5 text-xs">
-                    <p dir="ltr" className="font-mono font-semibold">{item.trackingCode}</p>
-                    <p className="text-slate-600 dark:text-slate-400">
-                      {tr('Signed by')} {item.recipientName} · <span dir="ltr">{new Date(item.submittedAt).toLocaleTimeString(locale)}</span>
-                    </p>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
           </div>
         </div>
       )}
@@ -480,19 +504,29 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
               return (
                 <div
                   key={epod.id}
-                  className="p-5 flex flex-wrap items-center justify-between gap-4"
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => setViewingEpod(epod)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      setViewingEpod(epod);
+                    }
+                  }}
+                  className="p-5 flex flex-wrap items-center justify-between gap-4 hover:bg-slate-50/90 dark:hover:bg-slate-800/40 transition-colors cursor-pointer group"
                 >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400">
-                      <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                  <div className="space-y-1 min-w-0">
+                    <div className="flex items-center gap-2 text-xs text-slate-500 dark:text-slate-400 flex-wrap">
+                      <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#0F4C81] dark:group-hover:text-sky-400 transition-colors">
                         {epod.trackingCode}
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
-                        {tr('Verified ePOD')}
+                      <span className="inline-flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-semibold">
+                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                        <span>{tr('Verified ePOD')}</span>
                       </span>
                       <span aria-hidden="true">·</span>
-                      <span dir="ltr" className="font-mono">{new Date(epod.submittedAt).toLocaleString(locale)}</span>
+                      <span dir="ltr" className="font-mono tabular-nums">{new Date(epod.submittedAt).toLocaleString(locale)}</span>
                     </div>
                     <p className="text-sm font-medium text-slate-900 dark:text-slate-100">
                       {tr('Signed by')} {epod.recipientName} ({epod.recipientTitle})
@@ -512,7 +546,7 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-3">
+                  <div className="flex items-center gap-2.5 flex-wrap">
                     {epod.signatureDataUrl && (
                       <img
                         src={epod.signatureDataUrl}
@@ -522,7 +556,23 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
                     )}
                     <button
                       type="button"
-                      onClick={() => downloadEpodReceiptPdf(epod, linkedShipment, companyName)}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setViewingEpod(epod);
+                      }}
+                      title={tr('Inspect verified ePOD receipt')}
+                      aria-label={tr('View ePOD {0}', epod.trackingCode)}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/20 hover:border-[#0F4C81]/30 whitespace-nowrap shrink-0 transition-colors cursor-pointer"
+                    >
+                      <Eye className="h-3.5 w-3.5" />
+                      <span>{tr('View')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        downloadEpodReceiptPdf(epod, linkedShipment, companyName);
+                      }}
                       className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <Download className="h-3.5 w-3.5" />
@@ -736,6 +786,410 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
             </button>
           </div>
         </form>
+      </FormModal>
+
+      {/* POPUP MODAL 2: VIEW ACTIVE SHIPMENT / DELIVERY PREVIEW */}
+      <FormModal
+        open={Boolean(viewingShipment)}
+        onClose={() => setViewingShipment(null)}
+        title={tr('Delivery & Shipment Preview')}
+        subtitle={
+          viewingShipment
+            ? `${viewingShipment.trackingCode} · ${viewingShipment.originCity} → ${viewingShipment.destinationCity}`
+            : undefined
+        }
+        icon={<Eye className="h-4 w-4" />}
+        size="lg"
+      >
+        {viewingShipment && (
+          <div className="space-y-5 text-xs">
+            {/* Corridor & Status Summary */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-4">
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Tracking Code')}</p>
+                <p dir="ltr" className="mt-1 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                  {viewingShipment.trackingCode}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Status')}</p>
+                <p className="mt-1 font-semibold text-[#0F4C81] dark:text-sky-400">
+                  {tStatus(viewingShipment.status)}
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Progress & ETA')}</p>
+                <p dir="ltr" className="mt-1 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {viewingShipment.progressPct}% · {viewingShipment.etaHours}h
+                </p>
+              </div>
+              <div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Distance')}</p>
+                <p dir="ltr" className="mt-1 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  {viewingShipment.distanceKm} km
+                </p>
+              </div>
+            </div>
+
+            {/* Cargo & Fleet Details */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 space-y-2.5">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                  <Package className="h-4 w-4 text-[#0F4C81] dark:text-sky-400" />
+                  <span>{tr('Cargo & Shipper Details')}</span>
+                </div>
+                <dl className="space-y-1.5">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Cargo')}</dt>
+                    <dd className="font-medium text-slate-900 dark:text-slate-100 text-end">
+                      {viewingShipment.cargoTitle}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Shipper')}</dt>
+                    <dd className="font-medium text-slate-900 dark:text-slate-100 text-end">
+                      {viewingShipment.customerName}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Weight & Packages')}</dt>
+                    <dd dir="ltr" className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                      {(viewingShipment.cargoWeightKg / 1000).toFixed(1)}T · {viewingShipment.packageCount}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Priority')}</dt>
+                    <dd className="font-medium text-slate-900 dark:text-slate-100">
+                      {tVal(viewingShipment.priority)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 space-y-2.5">
+                <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-slate-100">
+                  <Truck className="h-4 w-4 text-[#0F4C81] dark:text-sky-400" />
+                  <span>{tr('Vehicle & Driver')}</span>
+                </div>
+                <dl className="space-y-1.5">
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Driver')}</dt>
+                    <dd className="font-medium text-slate-900 dark:text-slate-100 text-end">
+                      {viewingShipment.driverName}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Plate Number')}</dt>
+                    <dd dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      {viewingShipment.vehiclePlate}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Vehicle Type')}</dt>
+                    <dd className="font-medium text-slate-900 dark:text-slate-100 text-end">
+                      {tVal(viewingShipment.vehicleType)}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-slate-500 dark:text-slate-400">{tr('Current GPS')}</dt>
+                    <dd dir="ltr" className="font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                      {viewingShipment.currentCoords.lat.toFixed(4)}, {viewingShipment.currentCoords.lng.toFixed(4)}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+
+            {viewingShipment.delayReason && (
+              <div className="rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 px-4 py-3 text-rose-900 dark:text-rose-200">
+                <span className="font-semibold">{tr('Delay Notice:')} </span>
+                <span>{viewingShipment.delayReason}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setViewingShipment(null)}
+                className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {tr('Close')}
+              </button>
+              {canCapture && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetId = viewingShipment.id;
+                    setViewingShipment(null);
+                    openCaptureModal(targetId);
+                  }}
+                  className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-4 text-xs font-semibold text-white hover:bg-[#0C3D68] cursor-pointer"
+                >
+                  <FileSignature className="h-3.5 w-3.5" />
+                  <span>{tr('Capture ePOD')}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+      </FormModal>
+
+      {/* POPUP MODAL 3: VIEW VERIFIED DIGITAL EPOD RECEIPT DOSSIER */}
+      <FormModal
+        open={Boolean(viewingEpod)}
+        onClose={() => setViewingEpod(null)}
+        title={tr('Verified Digital ePOD Receipt')}
+        subtitle={
+          viewingEpod
+            ? `${viewingEpod.trackingCode} · ${tr('Receipt ID')}: ${viewingEpod.id}`
+            : undefined
+        }
+        icon={<CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />}
+        size="lg"
+      >
+        {viewingEpod && (() => {
+          const linkedShipment = shipments.find((s) => s.id === viewingEpod.shipmentId);
+          return (
+            <div className="space-y-5 text-xs">
+              {/* Verification Strip */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/50 dark:bg-emerald-950/20 p-4">
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <User className="h-3.5 w-3.5" />
+                    <span>{tr('Recipient Signer')}</span>
+                  </p>
+                  <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
+                    {viewingEpod.recipientName}
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {viewingEpod.recipientTitle}
+                  </p>
+                </div>
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <Clock className="h-3.5 w-3.5" />
+                    <span>{tr('Signed At')}</span>
+                  </p>
+                  <p dir="ltr" className="mt-1 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {new Date(viewingEpod.submittedAt).toLocaleString(locale)}
+                  </p>
+                </div>
+                <div>
+                  <p className="flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                    <MapPin className="h-3.5 w-3.5" />
+                    <span>{tr('Verified GPS')}</span>
+                  </p>
+                  <p dir="ltr" className="mt-1 font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                    {viewingEpod.gpsCoords
+                      ? `${viewingEpod.gpsCoords.lat.toFixed(5)}, ${viewingEpod.gpsCoords.lng.toFixed(5)}`
+                      : '—'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Linked Corridor & Cargo Details */}
+              {linkedShipment && (
+                <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Corridor Route')}</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
+                      {linkedShipment.originCity}{' '}
+                      <span className="inline-block rtl:rotate-180">→</span>{' '}
+                      {linkedShipment.destinationCity}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                      {linkedShipment.customerName}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Cargo Summary')}</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
+                      {linkedShipment.cargoTitle}
+                    </p>
+                    <p dir="ltr" className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400">
+                      {(linkedShipment.cargoWeightKg / 1000).toFixed(1)}T · {linkedShipment.packageCount}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-[11px] text-slate-500 dark:text-slate-400">{tr('Vehicle & Driver')}</p>
+                    <p className="mt-1 font-semibold text-slate-900 dark:text-slate-100">
+                      {linkedShipment.driverName}
+                    </p>
+                    <p dir="ltr" className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {linkedShipment.vehiclePlate}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* Digital Signature Display */}
+              <div className="space-y-1.5">
+                <p className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <FileSignature className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
+                  <span>{tr('Digital Signature')}</span>
+                </p>
+                <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white p-4 flex items-center justify-center min-h-[120px]">
+                  {viewingEpod.signatureDataUrl ? (
+                    <img
+                      src={viewingEpod.signatureDataUrl}
+                      alt={tr('Signature of {0}', viewingEpod.recipientName)}
+                      className="max-h-36 w-auto object-contain"
+                    />
+                  ) : (
+                    <span className="text-slate-400">{tr('No signature image recorded.')}</span>
+                  )}
+                </div>
+              </div>
+
+              {/* Delivery Notes */}
+              <div className="space-y-1.5">
+                <p className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <FileText className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
+                  <span>{tr('Delivery Condition Notes')}</span>
+                </p>
+                <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-4 py-3 text-slate-700 dark:text-slate-300 leading-relaxed">
+                  {viewingEpod.deliveryNotes || tr('No delivery notes recorded.')}
+                </div>
+              </div>
+
+              {/* Proof Attachments */}
+              <div className="space-y-2">
+                <p className="font-semibold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
+                  <Paperclip className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
+                  <span>{tr('Proof Attachments')} ({viewingEpod.attachments.length})</span>
+                </p>
+                {viewingEpod.attachments.length === 0 ? (
+                  <p className="text-slate-500 dark:text-slate-400">
+                    {tr('No proof attachments uploaded.')}
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {viewingEpod.attachments.map((att) => {
+                      const isSafeDataUrl = att.dataUrl.startsWith('data:');
+                      const isImage = isSafeDataUrl && att.mimeType.startsWith('image/');
+                      return (
+                        <div
+                          key={att.id}
+                          className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-950/60 p-3 space-y-2"
+                        >
+                          {isImage && (
+                            <img
+                              src={att.dataUrl}
+                              alt={att.fileName}
+                              className="h-32 w-full object-cover rounded-lg border border-slate-200 dark:border-slate-800"
+                            />
+                          )}
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="font-mono text-[10px] font-semibold uppercase text-[#0F4C81] dark:text-sky-400">
+                                {att.type}
+                              </p>
+                              <p dir="ltr" className="truncate font-medium text-slate-800 dark:text-slate-200">
+                                {att.fileName}
+                              </p>
+                            </div>
+                            {isSafeDataUrl && (
+                              <a
+                                href={att.dataUrl}
+                                download={att.fileName}
+                                className="h-8 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 shrink-0"
+                              >
+                                <Download className="h-3 w-3" />
+                                <span>{tr('Download')}</span>
+                              </a>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setViewingEpod(null)}
+                  className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  {tr('Close')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => downloadEpodReceiptPdf(viewingEpod, linkedShipment, companyName)}
+                  className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-4 text-xs font-semibold text-white hover:bg-[#0C3D68] cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{tr('Download PDF Receipt')}</span>
+                </button>
+              </div>
+            </div>
+          );
+        })()}
+      </FormModal>
+
+      {/* POPUP MODAL 4: INDEXEDDB OFFLINE SYNC QUEUE */}
+      <FormModal
+        open={showOfflineQueueModal}
+        onClose={() => setShowOfflineQueueModal(false)}
+        title={tr('IndexedDB Offline Sync Queue')}
+        subtitle={tr('Offline-resilient delivery sign-offs waiting to synchronize with the central server.')}
+        icon={<Database className="h-4 w-4" />}
+        size="md"
+      >
+        <div className="space-y-4 text-xs">
+          <p className="text-slate-600 dark:text-slate-400 leading-relaxed">
+            {tr('Each delivery submission carries an idempotent mutation key so re-syncing across intermittent highway networks never creates duplicates.')}
+          </p>
+
+          {pendingQueue.length === 0 ? (
+            <div className="rounded-xl border border-emerald-200/80 dark:border-emerald-900/60 bg-emerald-50/60 dark:bg-emerald-950/25 p-4 flex items-center gap-2.5 text-emerald-800 dark:text-emerald-300 font-medium">
+              <CheckCircle2 className="h-4 w-4 shrink-0" />
+              <span>{tr('All driver ePOD submissions are synchronized with the central server.')}</span>
+            </div>
+          ) : (
+            <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 divide-y divide-slate-200 dark:divide-slate-800 max-h-72 overflow-y-auto">
+              {pendingQueue.map((item) => (
+                <div key={item.clientMutationId} className="px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <p dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      {item.trackingCode}
+                    </p>
+                    <p className="text-slate-600 dark:text-slate-400 mt-0.5 truncate">
+                      {tr('Signed by')} {item.recipientName} ({item.recipientTitle})
+                    </p>
+                  </div>
+                  <span dir="ltr" className="font-mono text-[11px] tabular-nums text-slate-500 dark:text-slate-400 shrink-0">
+                    {new Date(item.submittedAt).toLocaleTimeString(locale)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+            <button
+              type="button"
+              onClick={() => setShowOfflineQueueModal(false)}
+              className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 px-4 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              {tr('Close')}
+            </button>
+            {pendingQueue.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  onSyncQueue();
+                  setShowOfflineQueueModal(false);
+                }}
+                className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-4 text-xs font-semibold text-white hover:bg-[#0C3D68] cursor-pointer"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>{tr('Sync Now')}</span>
+              </button>
+            )}
+          </div>
+        </div>
       </FormModal>
     </div>
   );

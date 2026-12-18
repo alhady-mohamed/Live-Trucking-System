@@ -1247,14 +1247,52 @@ app.patch('/api/vehicles/:id', requirePermission('fleet', 'registry', 'update'),
     return;
   }
   const body = req.body as Partial<FleetVehicle>;
+  if (body.plateNumber !== undefined) {
+    const trimmed = body.plateNumber.trim().toUpperCase();
+    if (!trimmed) {
+      res.status(400).json({ error: 'Plate number cannot be empty.' });
+      return;
+    }
+    vehicle.plateNumber = trimmed;
+  }
+  if (body.trailerNumber !== undefined) {
+    vehicle.trailerNumber = body.trailerNumber.trim().toUpperCase() || undefined;
+  }
+  if (body.vehicleType && VEHICLE_TYPES.includes(body.vehicleType)) {
+    vehicle.vehicleType = body.vehicleType;
+    if (body.capacityKg === undefined) {
+      vehicle.capacityKg = VEHICLE_DEFAULT_CAPACITY[body.vehicleType];
+    }
+  }
+  if (body.capacityKg !== undefined) {
+    const cap = Number(body.capacityKg);
+    if (!Number.isFinite(cap) || cap <= 0) {
+      res.status(400).json({ error: 'Vehicle capacity must be a positive number.' });
+      return;
+    }
+    vehicle.capacityKg = cap;
+  }
   if (body.availability && ['Available', 'On-Trip', 'Maintenance'].includes(body.availability)) {
     vehicle.availability = body.availability;
   }
+  if (body.homeHub) vehicle.homeHub = getHubByName(body.homeHub, db.settings.operatingHubs).name;
   if (body.currentHub) vehicle.currentHub = getHubByName(body.currentHub, db.settings.operatingHubs).name;
-  if (body.driverName?.trim()) vehicle.driverName = body.driverName.trim();
-  if (body.driverPhone?.trim()) vehicle.driverPhone = body.driverPhone.trim();
+  if (body.driverName !== undefined) {
+    const trimmedDriver = body.driverName.trim();
+    if (!trimmedDriver) {
+      res.status(400).json({ error: 'Driver name cannot be empty.' });
+      return;
+    }
+    vehicle.driverName = trimmedDriver;
+  }
+  if (body.driverPhone !== undefined) vehicle.driverPhone = body.driverPhone.trim();
+  if (body.carrierName !== undefined && body.carrierName.trim()) {
+    vehicle.carrierName = body.carrierName.trim();
+  }
+  if (body.gpsDeviceId !== undefined && body.gpsDeviceId.trim()) {
+    vehicle.gpsDeviceId = body.gpsDeviceId.trim().toUpperCase();
+  }
   if (body.lastServiceDate) vehicle.lastServiceDate = body.lastServiceDate;
-  if (body.trailerNumber !== undefined) vehicle.trailerNumber = body.trailerNumber.trim() || undefined;
 
   appendHistoryAction(db, {
     module: 'Fleet',
@@ -1264,8 +1302,68 @@ app.patch('/api/vehicles/:id', requirePermission('fleet', 'registry', 'update'),
     entityCode: vehicle.plateNumber,
     summary: `Updated vehicle ${vehicle.plateNumber} (${vehicle.availability}, hub: ${vehicle.currentHub}).`,
   });
+  appendAuditLog(db, {
+    actionType: 'UPDATE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `vehicles/${vehicle.id}`,
+    summary: `Updated fleet vehicle ${vehicle.plateNumber} (${vehicle.vehicleType}, ${vehicle.driverName}).`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
   saveDb(db);
   res.json({ vehicle });
+});
+
+app.delete('/api/vehicles/:id', requirePermission('fleet', 'registry', 'update'), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const idx = db.vehicles.findIndex((v) => v.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Vehicle not found.' });
+    return;
+  }
+  const target = db.vehicles[idx];
+  const hasActiveShipment =
+    Boolean(target.activeShipmentId) ||
+    db.shipments.some((s) => s.vehicleId === target.id && s.status !== 'Delivered');
+  if (target.availability === 'On-Trip' || hasActiveShipment) {
+    res.status(400).json({ error: 'Cannot delete a vehicle currently assigned to an active shipment.' });
+    return;
+  }
+
+  const [removed] = db.vehicles.splice(idx, 1);
+  for (const lr of db.loadRequests) {
+    if (lr.status === 'Published') {
+      lr.applications = lr.applications.filter(
+        (app) => !(app.vehicleId === removed.id && app.status === 'Pending')
+      );
+    }
+  }
+
+  appendHistoryAction(db, {
+    module: 'Fleet',
+    action: 'VEHICLE_DELETED',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: removed.plateNumber,
+    summary: `Removed ${removed.vehicleType} (${removed.plateNumber}) from fleet registry.`,
+  });
+  appendAuditLog(db, {
+    actionType: 'DELETE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `vehicles/${removed.id}`,
+    summary: `Deleted fleet vehicle ${removed.plateNumber} (${removed.driverName}).`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
+  saveDb(db);
+  res.json({ ok: true, deletedId: removed.id });
 });
 
 app.post('/api/load-requests/:id/apply', requirePermission('fleet', 'load_board', 'write'), (req: AuthedRequest, res) => {
