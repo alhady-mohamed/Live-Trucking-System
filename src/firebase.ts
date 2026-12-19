@@ -13,6 +13,7 @@ import {
   getDocFromServer,
   getFirestore,
   initializeFirestore,
+  memoryLocalCache,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
@@ -21,7 +22,10 @@ function createFirestoreClient() {
   try {
     return initializeFirestore(
       app,
-      { experimentalForceLongPolling: true },
+      {
+        localCache: memoryLocalCache(),
+        experimentalForceLongPolling: true,
+      },
       firebaseConfig.firestoreDatabaseId
     );
   } catch {

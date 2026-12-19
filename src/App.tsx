@@ -18,11 +18,25 @@ import type {
   SystemSettings,
 } from './types/logistics.ts';
 import {
-  apiRequest,
   setAuthToken,
   setPreviewRoleHeader,
 } from './lib/api.ts';
-import './firebase.ts';
+import {
+  signOutFirebase,
+  subscribeFirebaseAuth,
+} from './firebase.ts';
+import {
+  getWorkspaceDb,
+  startWorkspaceRealtimeSync,
+  stopWorkspaceRealtimeSync,
+  subscribeWorkspaceChanges,
+  subscribeWorkspaceSyncError,
+  toPublicUser,
+} from './lib/firestoreWorkspace.ts';
+import {
+  setWorkspaceSession,
+} from './lib/workspaceRouter.ts';
+import { apiRequest } from './lib/api.ts';
 import { isRtlLocale, LOCALE_LABELS, tr, translate } from './lib/i18n.ts';
 import { setDocumentExportBranding } from './lib/exports.ts';
 import { LocaleProvider } from './context/LocaleContext.tsx';
@@ -109,11 +123,11 @@ export default function App() {
     return saved && saved in LOCALE_LABELS ? saved : 'en';
   });
 
-  // Bootstrap & Auth state
+  // Firebase Auth & Sync state
   const [authChecked, setAuthChecked] = useState(false);
-  const [bootstrapped, setBootstrapped] = useState(false);
-  const [envPasscodeActive, setEnvPasscodeActive] = useState(false);
-  const [backupEncryptionEnabled, setBackupEncryptionEnabled] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [syncWarning, setSyncWarning] = useState<string | null>(null);
+  const [backupEncryptionEnabled] = useState(false);
 
   const [user, setUser] = useState<PublicSystemUser | null>(null);
   const [actualRole, setActualRole] = useState<RolePreset | null>(null);
@@ -196,29 +210,125 @@ export default function App() {
   }, [settings]);
 
 
-  // Initial server bootstrap check
-  const refreshAuthStatus = useCallback(async (): Promise<boolean> => {
-    try {
-      const st = await apiRequest<{
-        bootstrapped: boolean;
-        envPasscodeActive: boolean;
-        defaultLocale: LocaleCode;
-        backupEncryptionEnabled: boolean;
-      }>('/api/auth/status');
-      setBootstrapped(st.bootstrapped);
-      setEnvPasscodeActive(st.envPasscodeActive);
-      setBackupEncryptionEnabled(st.backupEncryptionEnabled);
-      return st.bootstrapped;
-    } catch {
-      return false;
-    } finally {
-      setAuthChecked(true);
+  const applyDbStateToReact = useCallback((roleToUse: RolePreset) => {
+    const dbState = getWorkspaceDb();
+    const perms = roleToUse.permissions;
+    setRoles(dbState.roles);
+    setSettings(dbState.settings);
+    if (canAccessPage(perms, 'map')) {
+      setShipments([...dbState.shipments]);
+      void cacheShipmentsOffline(dbState.shipments);
+    }
+    if (canAccessPage(perms, 'fleet') || canAccessPage(perms, 'map')) {
+      setVehicles([...dbState.vehicles]);
+    }
+    if (canAccessPage(perms, 'customers') || canAccessPage(perms, 'fleet')) {
+      setLoadRequests([...dbState.loadRequests]);
+    }
+    if (canAccessPage(perms, 'customers')) {
+      setCustomers([...dbState.customers]);
+    }
+    if (canAccessPage(perms, 'epod')) {
+      setEpods([...dbState.epods]);
+    }
+    if (canAccessPage(perms, 'inventory')) {
+      setInventory([...dbState.inventory]);
+    }
+    if (canAccessPage(perms, 'notifications')) {
+      setNotifications([...dbState.notifications]);
+      setAlertRules([...dbState.alertRules]);
+    }
+    if (canAccessPage(perms, 'management')) {
+      setSystemUsers(dbState.users.map(toPublicUser));
+      setHistoryActions([...dbState.historyActions]);
+      setAuditLogs([...dbState.auditLogs]);
+    }
+    if (canAccessPage(perms, 'settings')) {
+      setBackups([...dbState.backups]);
     }
   }, []);
 
+  // Subscribe to real-time Firebase Auth + Firestore workspace sync
   useEffect(() => {
-    void refreshAuthStatus();
-  }, [refreshAuthStatus]);
+    const unsubError = subscribeWorkspaceSyncError((msg) => {
+      setSyncWarning(msg);
+    });
+
+    const unsubAuth = subscribeFirebaseAuth((fbUser, ready) => {
+      if (!ready) return;
+      if (!fbUser) {
+        stopWorkspaceRealtimeSync();
+        setWorkspaceSession(null);
+        setAuthToken(null);
+        setUser(null);
+        setActualRole(null);
+        setEffectiveRole(null);
+        setAuthChecked(true);
+        return;
+      }
+
+      if (!fbUser.emailVerified) {
+        setAuthError('Your Google account email must be verified to access this workspace.');
+        setUser(null);
+        setAuthChecked(true);
+        return;
+      }
+
+      setAuthError(null);
+      const dbState = getWorkspaceDb();
+      const emailLower = (fbUser.email || '').toLowerCase();
+      const matched = dbState.users.find((u) => u.email.toLowerCase() === emailLower);
+      const superRole =
+        dbState.roles.find((r) => r.id === 'role-super-admin') || dbState.roles[0];
+      const matchedRole = matched
+        ? dbState.roles.find((r) => r.id === matched.roleId) || superRole
+        : superRole;
+
+      const nowIso = new Date().toISOString();
+      const sessionUser: PublicSystemUser = matched
+        ? {
+            ...toPublicUser(matched),
+            fullName: matched.fullName || fbUser.displayName || 'Administrator',
+            avatarUrl: matched.avatarUrl || fbUser.photoURL || undefined,
+          }
+        : {
+            id: fbUser.uid,
+            username: emailLower.split('@')[0] || 'admin',
+            email: fbUser.email || '',
+            fullName: fbUser.displayName || 'System Administrator',
+            phone: '',
+            roleId: superRole.id,
+            roleName: superRole.name,
+            status: 'Active',
+            avatarUrl: fbUser.photoURL || undefined,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+          };
+
+      setWorkspaceSession({
+        user: sessionUser,
+        actualRole: matchedRole,
+        effectiveRole: matchedRole,
+      });
+      setPreviewRoleHeader(null);
+      setPreviewRoleId('');
+      setUser(sessionUser);
+      setActualRole(matchedRole);
+      setEffectiveRole(matchedRole);
+      setRoles(dbState.roles);
+      setSettings(dbState.settings);
+      applyDbStateToReact(matchedRole);
+      setAuthChecked(true);
+
+      startWorkspaceRealtimeSync(fbUser.uid);
+    });
+
+    return () => {
+      unsubError();
+      unsubAuth();
+      stopWorkspaceRealtimeSync();
+    };
+  }, [applyDbStateToReact]);
 
 
   const refreshPendingQueue = useCallback(async () => {
@@ -398,7 +508,6 @@ export default function App() {
         apiRequest<{ backups: BackupSnapshotMeta[]; encryptionEnabled: boolean }>('/api/backups')
           .then((res) => {
             setBackups(res.backups);
-            setBackupEncryptionEnabled(res.encryptionEnabled);
             void cacheOfflineSnapshot('backups', res);
           })
           .catch(async () => {
@@ -408,7 +517,6 @@ export default function App() {
             }>('backups');
             if (cached) {
               setBackups(cached.backups);
-              setBackupEncryptionEnabled(cached.encryptionEnabled);
             }
           })
       );
@@ -417,6 +525,21 @@ export default function App() {
     await Promise.all(tasks);
     await refreshPendingQueue();
   }, [refreshPendingQueue]);
+
+  // Keep React UI live-synced with optimistic local writes and Firestore onSnapshot pushes
+  useEffect(() => {
+    if (!user || !effectiveRole) return;
+    void loadWorkspaceData(effectiveRole);
+    const unsub = subscribeWorkspaceChanges(() => {
+      applyDbStateToReact(effectiveRole);
+      if (canAccessPage(effectiveRole.permissions, 'analytics')) {
+        void apiRequest<AnalyticsPayload>('/api/analytics/summary')
+          .then((res) => setAnalytics(res))
+          .catch(() => {});
+      }
+    });
+    return unsub;
+  }, [user?.id, effectiveRole?.id, applyDbStateToReact, loadWorkspaceData]);
 
   // Auto-sync offline ePOD queue when coming back online
   const handleSyncOfflineQueue = useCallback(async () => {
@@ -465,28 +588,9 @@ export default function App() {
   };
 
 
-  const handleAuthenticated = async (payload: {
-    token: string;
-    user: PublicSystemUser;
-    role: RolePreset;
-    roles: RolePreset[];
-    settings: SystemSettings;
-  }) => {
-    setAuthToken(payload.token);
-    setPreviewRoleHeader(null);
-    setPreviewRoleId('');
-    setBootstrapped(true);
-    setUser(payload.user);
-    setActualRole(payload.role);
-    setEffectiveRole(payload.role);
-    setRoles(payload.roles);
-    setSettings(payload.settings);
-    const firstAllowed = ALL_NAV_ITEMS.find((item) => canAccessPage(payload.role.permissions, item.id));
-    if (firstAllowed) setActivePage(firstAllowed.id);
-    await loadWorkspaceData(payload.role);
-  };
-
   const handleLogout = () => {
+    stopWorkspaceRealtimeSync();
+    setWorkspaceSession(null);
     setAuthToken(null);
     setPreviewRoleHeader(null);
     setPreviewRoleId('');
@@ -494,6 +598,7 @@ export default function App() {
     setActualRole(null);
     setEffectiveRole(null);
     void clearOfflineWorkspaceSnapshots();
+    void signOutFirebase();
   };
 
   const handleWorkspaceMutation = useCallback(
@@ -539,14 +644,12 @@ export default function App() {
     return (
       <LocaleProvider locale={locale}>
         <LoginPage
-          bootstrapped={bootstrapped}
-          envPasscodeActive={envPasscodeActive}
           locale={locale}
           onChangeLocale={setLocale}
           darkMode={darkMode}
           onToggleDark={() => setThemeMode(darkMode ? 'light' : 'dark')}
-          onAuthenticated={(payload) => void handleAuthenticated(payload)}
           onOpenPublicTracking={(code) => setPublicTrackCode(code || 'SOM-2026-4810')}
+          externalError={authError}
         />
         <OfflineIndicator
           pendingCount={pendingEpods.length}
@@ -599,6 +702,21 @@ export default function App() {
         {/* Active Page Canvas — Independently scrollable with stable gutter */}
         <main className="flex-1 overflow-y-auto overscroll-contain [scrollbar-gutter:stable]">
           <div className="p-4 sm:p-6 max-w-[1600px] w-full mx-auto">
+          {syncWarning && (
+            <div
+              role="alert"
+              className="mb-4 rounded-xl border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 text-xs font-medium text-amber-900 dark:text-amber-200 flex items-center justify-between gap-3"
+            >
+              <span>{syncWarning}</span>
+              <button
+                type="button"
+                onClick={() => setSyncWarning(null)}
+                className="text-xs font-semibold underline shrink-0 cursor-pointer"
+              >
+                {tr(locale, 'Dismiss')}
+              </button>
+            </div>
+          )}
           {activePage === 'map' && (
             <LiveMapWorkspace
               shipments={shipments}

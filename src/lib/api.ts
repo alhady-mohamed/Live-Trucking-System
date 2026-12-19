@@ -1,4 +1,10 @@
-// Session bearer token held strictly in JS memory (never persisted to localStorage/sessionStorage).
+import {
+  handleLocalApiRequest,
+  handleLocalBackupDownload,
+  setWorkspacePreviewRole,
+} from './workspaceRouter.ts';
+
+// Session token retained for compatibility with callers; auth is backed by Firebase Auth.
 let inMemoryAuthToken: string | null = null;
 let inMemoryPreviewRoleId: string | null = null;
 
@@ -12,6 +18,7 @@ export function getAuthToken(): string | null {
 
 export function setPreviewRoleHeader(roleId: string | null): void {
   inMemoryPreviewRoleId = roleId;
+  setWorkspacePreviewRole(roleId);
 }
 
 export function getPreviewRoleHeader(): string | null {
@@ -30,44 +37,41 @@ export async function apiRequest<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {
-    ...(options.headers as Record<string, string> | undefined),
-  };
-
-  if (options.body && !headers['Content-Type']) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (inMemoryAuthToken) {
-    headers['Authorization'] = `Bearer ${inMemoryAuthToken}`;
-  }
-  if (inMemoryPreviewRoleId) {
-    headers['x-preview-role'] = inMemoryPreviewRoleId;
-  }
-
-  const res = await fetch(path, {
-    ...options,
-    headers,
-  });
-
-  if (!res.ok) {
-    let errMessage = `Request failed (${res.status})`;
+  if (path.startsWith('/api/')) {
     try {
-      const data = (await res.json()) as { error?: string };
-      if (data?.error) errMessage = data.error;
-    } catch {
-      // ignore json parse error
+      return await handleLocalApiRequest<T>(path, options);
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status) || 400
+          : 400;
+      const message = err instanceof Error ? err.message : 'Request failed.';
+      throw new ApiError(message, status);
     }
-    throw new ApiError(errMessage, res.status);
   }
 
+  const res = await fetch(path, options);
+  if (!res.ok) {
+    throw new ApiError(`Request failed (${res.status})`, res.status);
+  }
   return (await res.json()) as T;
 }
 
 export async function apiDownloadBlob(path: string, fileName: string): Promise<void> {
-  const headers: Record<string, string> = {};
-  if (inMemoryAuthToken) headers['Authorization'] = `Bearer ${inMemoryAuthToken}`;
-  if (inMemoryPreviewRoleId) headers['x-preview-role'] = inMemoryPreviewRoleId;
-  const res = await fetch(path, { headers });
+  if (path.startsWith('/api/backups/')) {
+    try {
+      await handleLocalBackupDownload(path, fileName);
+      return;
+    } catch (err) {
+      const status =
+        typeof err === 'object' && err !== null && 'status' in err
+          ? Number((err as { status?: unknown }).status) || 400
+          : 400;
+      throw new ApiError(err instanceof Error ? err.message : 'Download failed.', status);
+    }
+  }
+
+  const res = await fetch(path);
   if (!res.ok) {
     throw new ApiError(`Download failed (${res.status})`, res.status);
   }

@@ -9,6 +9,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { ShipmentStatus, VehicleType } from '../types/logistics.ts';
+import { apiRequest } from '../lib/api.ts';
 import { cacheOfflineSnapshot, getOfflineSnapshot } from '../lib/offlineQueue.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -75,12 +76,9 @@ export const PublicTrackingPortal: React.FC<PublicTrackingPortalProps> = ({
     setError(null);
     setShowingCached(false);
     try {
-      const res = await fetch(`/api/tracking/${encodeURIComponent(clean)}`);
-      if (!res.ok) {
-        const err = (await res.json()) as { error?: string };
-        throw new Error(err.error || tr('Shipment not found.'));
-      }
-      const payload = (await res.json()) as PublicTrackingData;
+      const payload = await apiRequest<PublicTrackingData>(
+        `/api/tracking/${encodeURIComponent(clean)}`
+      );
       setData(payload);
       void cacheOfflineSnapshot(`tracking:${clean}`, payload);
     } catch (err) {
