@@ -1,12 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
   Anchor,
   Building2,
   CheckCircle2,
-  Cloud,
-  CloudUpload,
   DatabaseBackup,
   Download,
   FileText,
@@ -25,7 +23,6 @@ import {
   Phone,
   PlayCircle,
   Plus,
-  RefreshCw,
   RotateCcw,
   Save,
   Settings,
@@ -75,47 +72,7 @@ import {
   downloadTablePdf,
   normalizeImageFileForPdf,
 } from '../lib/exports.ts';
-import type { WorkspaceSectionId } from '../lib/cloudBridge.ts';
 import { useTranslation } from '../context/LocaleContext.tsx';
-
-interface CloudCollectionCounts {
-  shipments: number;
-  customers: number;
-  loadRequests: number;
-  vehicles: number;
-  epods: number;
-  inventory: number;
-  analyticsSnapshots: number;
-  notifications: number;
-  alertRules: number;
-  users: number;
-  roles: number;
-  historyActions: number;
-  auditLogs: number;
-  organizations: number;
-  backups: number;
-}
-
-interface CloudStatusResponse {
-  configured: boolean;
-  projectId: string;
-  databaseId: string;
-  connected: boolean;
-  permissionDenied: boolean;
-  error: string | null;
-  lastSyncedAt: string | null;
-  lastWrittenDocs: number;
-  counts: CloudCollectionCounts;
-  localCounts: CloudCollectionCounts;
-}
-
-interface CloudSyncResponse {
-  syncedAt: string;
-  writtenDocs: number;
-  deletedDocs: number;
-  collectionsSynced: number;
-  status: CloudStatusResponse;
-}
 
 interface SettingsPageProps {
   settings: SystemSettings;
@@ -135,15 +92,6 @@ interface SettingsPageProps {
   onSettingsUpdated: (settings: SystemSettings) => void;
   onUserUpdated?: (user: PublicSystemUser) => void;
   onDataChanged: () => void;
-  cloudUserEmail?: string | null;
-  cloudSyncing?: boolean;
-  cloudLastSyncedAt?: string | null;
-  cloudError?: string | null;
-  cloudBucketCounts?: Partial<Record<WorkspaceSectionId, number>>;
-  onConnectCloudGoogle?: () => Promise<void>;
-  onDisconnectCloudGoogle?: () => Promise<void>;
-  onSyncCloudNow?: () => Promise<void>;
-  onPullCloudNow?: () => Promise<void>;
 }
 
 type FeedbackState = {
@@ -203,15 +151,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onChangeSystemColor,
   onSettingsUpdated,
   onDataChanged,
-  cloudUserEmail,
-  cloudSyncing: externalCloudSyncing,
-  cloudLastSyncedAt,
-  cloudError,
-  cloudBucketCounts,
-  onConnectCloudGoogle,
-  onDisconnectCloudGoogle,
-  onSyncCloudNow,
-  onPullCloudNow,
 }) => {
   const { tr, tVal } = useTranslation();
   const canEditGeneral = hasPermission(permissions, 'settings', 'general', 'update');
@@ -222,36 +161,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [activeTab, setActiveTab] = useState<
     'company' | 'regions_cities' | 'appearance' | 'cloud_backups'
   >('company');
-  const [cloudStatus, setCloudStatus] = useState<CloudStatusResponse | null>(null);
-  const [cloudLoading, setCloudLoading] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [clientCloudBusy, setClientCloudBusy] = useState(false);
-
-  const loadCloudStatus = useCallback(async () => {
-    setCloudLoading(true);
-    try {
-      const res = await apiRequest<CloudStatusResponse>('/api/cloud/status');
-      setCloudStatus(res);
-    } catch (err) {
-      setCloudStatus((prev) =>
-        prev
-          ? {
-              ...prev,
-              connected: false,
-              error: err instanceof Error ? err.message : 'Unable to check Cloud Firestore status.',
-            }
-          : null
-      );
-    } finally {
-      setCloudLoading(false);
-    }
-  }, []);
-
-  useEffect(() => {
-    if (activeTab === 'cloud_backups') {
-      void loadCloudStatus();
-    }
-  }, [activeTab, loadCloudStatus]);
 
   const [logoSurfaceTone, setLogoSurfaceTone] = useState<'light' | 'dark' | 'mono'>('light');
   const [localSearch, setLocalSearch] = useState('');
@@ -762,128 +671,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     },
   ];
 
-  const isClientCloudConnected = Boolean(cloudUserEmail);
-  const isAnyCloudConnected = isClientCloudConnected || Boolean(cloudStatus?.connected);
-  const isCloudBusy = cloudSyncing || Boolean(externalCloudSyncing) || clientCloudBusy;
-
-  const cloudMetrics = [
-    { label: tr('Cloud Shipments'), path: '/shipments', value: isClientCloudConnected ? (cloudBucketCounts?.shipments ?? cloudStatus?.localCounts.shipments ?? 0) : (cloudStatus?.counts.shipments ?? 0), local: cloudStatus?.localCounts.shipments ?? 0 },
-    { label: tr('Cloud Customers'), path: '/customers', value: isClientCloudConnected ? (cloudBucketCounts?.customers ?? cloudStatus?.localCounts.customers ?? 0) : (cloudStatus?.counts.customers ?? 0), local: cloudStatus?.localCounts.customers ?? 0 },
-    { label: tr('Load Requests'), path: '/loadRequests', value: isClientCloudConnected ? (cloudBucketCounts?.loadRequests ?? cloudStatus?.localCounts.loadRequests ?? 0) : (cloudStatus?.counts.loadRequests ?? 0), local: cloudStatus?.localCounts.loadRequests ?? 0 },
-    { label: tr('Cloud Vehicles'), path: '/vehicles', value: isClientCloudConnected ? (cloudBucketCounts?.vehicles ?? cloudStatus?.localCounts.vehicles ?? 0) : (cloudStatus?.counts.vehicles ?? 0), local: cloudStatus?.localCounts.vehicles ?? 0 },
-    { label: tr('Verified ePODs'), path: '/epods', value: isClientCloudConnected ? (cloudBucketCounts?.epods ?? cloudStatus?.localCounts.epods ?? 0) : (cloudStatus?.counts.epods ?? 0), local: cloudStatus?.localCounts.epods ?? 0 },
-    { label: tr('Warehouse SKUs'), path: '/inventory', value: isClientCloudConnected ? (cloudBucketCounts?.inventory ?? cloudStatus?.localCounts.inventory ?? 0) : (cloudStatus?.counts.inventory ?? 0), local: cloudStatus?.localCounts.inventory ?? 0 },
-    { label: tr('Analytics KPIs'), path: '/analyticsSnapshots', value: isClientCloudConnected ? 1 : (cloudStatus?.counts.analyticsSnapshots ?? 0), local: cloudStatus?.localCounts.analyticsSnapshots ?? 0 },
-    { label: tr('Notifications'), path: '/notifications', value: isClientCloudConnected ? (cloudBucketCounts?.notifications ?? cloudStatus?.localCounts.notifications ?? 0) : (cloudStatus?.counts.notifications ?? 0), local: cloudStatus?.localCounts.notifications ?? 0 },
-    { label: tr('Alert Rules'), path: '/alertRules', value: isClientCloudConnected ? (cloudBucketCounts?.alertRules ?? cloudStatus?.localCounts.alertRules ?? 0) : (cloudStatus?.counts.alertRules ?? 0), local: cloudStatus?.localCounts.alertRules ?? 0 },
-    { label: tr('System Users'), path: '/users', value: isClientCloudConnected ? (cloudBucketCounts?.users ?? cloudStatus?.localCounts.users ?? 0) : (cloudStatus?.counts.users ?? 0), local: cloudStatus?.localCounts.users ?? 0 },
-    { label: tr('RBAC Roles'), path: '/roles', value: isClientCloudConnected ? (cloudBucketCounts?.roles ?? cloudStatus?.localCounts.roles ?? 0) : (cloudStatus?.counts.roles ?? 0), local: cloudStatus?.localCounts.roles ?? 0 },
-    { label: tr('Action History'), path: '/historyActions', value: isClientCloudConnected ? (cloudBucketCounts?.historyActions ?? cloudStatus?.localCounts.historyActions ?? 0) : (cloudStatus?.counts.historyActions ?? 0), local: cloudStatus?.localCounts.historyActions ?? 0 },
-    { label: tr('Audit Logs'), path: '/auditLogs', value: isClientCloudConnected ? (cloudBucketCounts?.auditLogs ?? cloudStatus?.localCounts.auditLogs ?? 0) : (cloudStatus?.counts.auditLogs ?? 0), local: cloudStatus?.localCounts.auditLogs ?? 0 },
-    { label: tr('Org Settings'), path: '/organizations', value: isClientCloudConnected ? (cloudBucketCounts?.settings ?? 1) : (cloudStatus?.counts.organizations ?? 0), local: cloudStatus?.localCounts.organizations ?? 0 },
-    { label: tr('Cloud Backups'), path: '/backups', value: isClientCloudConnected ? (cloudBucketCounts?.backups ?? cloudStatus?.localCounts.backups ?? 0) : (cloudStatus?.counts.backups ?? 0), local: cloudStatus?.localCounts.backups ?? 0 },
-  ];
-
-  const handleServerCloudSync = async () => {
-    setCloudSyncing(true);
-    setFeedback(null);
-    try {
-      if (isClientCloudConnected && onSyncCloudNow) {
-        await onSyncCloudNow();
-        setFeedback({
-          tone: 'success',
-          text: tr(
-            'Synced all workspace collections to Cloud Firestore ({0}).',
-            cloudStatus?.databaseId || 'sahan-xamuul-tracking-system'
-          ),
-        });
-        return;
-      }
-
-      const res = await apiRequest<CloudSyncResponse>('/api/cloud/sync', {
-        method: 'POST',
-      });
-      setCloudStatus(res.status);
-      if (res.status.connected) {
-        setFeedback({
-          tone: 'success',
-          text: tr(
-            'Synced {0} Firestore collections across all pages ({1} documents written).',
-            res.collectionsSynced,
-            res.writtenDocs
-          ),
-        });
-      } else {
-        setFeedback({
-          tone: 'error',
-          text: res.status.error || tr('Firestore sync failed.'),
-        });
-      }
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : tr('Firestore sync failed.'),
-      });
-    } finally {
-      setCloudSyncing(false);
-    }
-  };
-
-  const handleConnectGoogleClick = async () => {
-    if (!onConnectCloudGoogle) return;
-    setClientCloudBusy(true);
-    setFeedback(null);
-    try {
-      await onConnectCloudGoogle();
-      setFeedback({
-        tone: 'success',
-        text: tr('Connected Google account to Cloud Firestore database.'),
-      });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : tr('Google sign-in failed.'),
-      });
-    } finally {
-      setClientCloudBusy(false);
-    }
-  };
-
-  const handleDisconnectGoogleClick = async () => {
-    if (!onDisconnectCloudGoogle) return;
-    setClientCloudBusy(true);
-    setFeedback(null);
-    try {
-      await onDisconnectCloudGoogle();
-      setFeedback({
-        tone: 'success',
-        text: tr('Disconnected Google / Firebase Auth session.'),
-      });
-    } finally {
-      setClientCloudBusy(false);
-    }
-  };
-
-  const handlePullCloudClick = async () => {
-    if (!onPullCloudNow) return;
-    setClientCloudBusy(true);
-    setFeedback(null);
-    try {
-      await onPullCloudNow();
-      setFeedback({
-        tone: 'success',
-        text: tr('Restored latest workspace state from Cloud Firestore.'),
-      });
-    } catch (err) {
-      setFeedback({
-        tone: 'error',
-        text: err instanceof Error ? err.message : tr('Restore failed.'),
-      });
-    } finally {
-      setClientCloudBusy(false);
-    }
-  };
-
   const activePreset = getSystemColorPreset(systemColor);
 
   const handleSetOrgDefaultLocale = async (targetLocale: LocaleCode) => {
@@ -929,8 +716,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     <div className="space-y-6">
       <PageTabBar
         icon={Settings}
-        title={tr('Platform Settings & Cloud Backups')}
-        subtitle={tr('Configure organization identity, document header & footer, appearance, corridor workflow rules, and encrypted backups.')}
+        title={tr('Platform Settings')}
+        subtitle={tr('Configure organization identity, document header & footer, appearance, corridor workflow rules, and backups.')}
         tabs={[
           { id: 'company', label: tr('Company & Workflow'), icon: Building2 },
           {
@@ -942,8 +729,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           { id: 'appearance', label: tr('Appearance'), icon: Palette },
           {
             id: 'cloud_backups',
-            label: tr('Cloud & Backups'),
-            icon: Cloud,
+            label: tr('Backups'),
+            icon: DatabaseBackup,
             count: canBackupsRead ? backups.length : undefined,
           },
         ]}
@@ -2293,165 +2080,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         </div>
       )}
 
-      {/* TAB 4: FIREBASE CLOUD SYNC & DISASTER RECOVERY BACKUPS */}
+      {/* TAB 4: DISASTER RECOVERY & ENCRYPTED JSON BACKUPS */}
       {activeTab === 'cloud_backups' && (
         <div className="space-y-6">
-          {/* Section A: Cloud Firestore Sync (Client Google Bridge + Server Mirror) */}
-          <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
-            <div className="xl:col-span-4 space-y-1.5">
-              <div className="flex items-center gap-2">
-                <Cloud className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
-                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {tr('Firebase Cloud Firestore Sync')}
-                </h3>
-              </div>
-              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {tr('Automatically mirrors all 9 platform pages—shipments, customers, loads, fleet, ePODs, inventory, analytics, alerts, roles, history, audits, and settings—to Cloud Firestore.')}
-              </p>
-              <div dir="ltr" className="pt-1 font-mono text-[11px] text-slate-400 dark:text-slate-500 space-y-0.5 break-all text-start">
-                <div>{tr('Project:')} {cloudStatus?.projectId || 'truck-dispatch-system-c0f8e'}</div>
-                <div>{tr('Database:')} {cloudStatus?.databaseId || 'sahan-xamuul-tracking-system'}</div>
-              </div>
-            </div>
-
-            <div className="xl:col-span-8 rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs overflow-hidden">
-              <div className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                      {isClientCloudConnected
-                        ? tr('Google Cloud Session Connected')
-                        : cloudStatus?.connected
-                          ? tr('Server-Side Firestore Sync Connected')
-                          : cloudLoading
-                            ? tr('Checking Cloud Firestore...')
-                            : tr('Cloud Sync Disconnected')}
-                    </span>
-                    {isAnyCloudConnected ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
-                        <CheckCircle2 className="h-3.5 w-3.5" />
-                        <span>{tr('Active')}</span>
-                      </span>
-                    ) : (
-                      <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
-                        {tr('Standby')}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {isClientCloudConnected ? (
-                      <>
-                        {tr('Signed in as')}{' '}
-                        <span dir="ltr" className="font-mono font-semibold text-slate-700 dark:text-slate-200">
-                          {cloudUserEmail}
-                        </span>
-                        {cloudLastSyncedAt
-                          ? tr(' · Last synced {0}', new Date(cloudLastSyncedAt).toLocaleTimeString(locale))
-                          : tr(' · Ready to push workspace')}
-                      </>
-                    ) : cloudStatus?.connected ? (
-                      cloudStatus.lastSyncedAt
-                        ? tr('Automatic server mirroring active · Last synced {0}', new Date(cloudStatus.lastSyncedAt).toLocaleTimeString(locale))
-                        : tr('Automatic server mirroring active across all 15 collections.')
-                    ) : (
-                      tr('Connect a Google account to enable real-time Cloud Firestore mirroring.')
-                    )}
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {!isClientCloudConnected && onConnectCloudGoogle && (
-                    <button
-                      type="button"
-                      disabled={isCloudBusy}
-                      onClick={() => void handleConnectGoogleClick()}
-                      className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-3.5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <Cloud className="h-3.5 w-3.5" />
-                      <span>{tr('Connect Google Account')}</span>
-                    </button>
-                  )}
-                  {isClientCloudConnected && canBackupsWrite && (
-                    <button
-                      type="button"
-                      disabled={isCloudBusy}
-                      onClick={() => void handleServerCloudSync()}
-                      className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-3.5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <CloudUpload className="h-3.5 w-3.5" />
-                      <span>{isCloudBusy ? tr('Syncing...') : tr('Sync All Collections')}</span>
-                    </button>
-                  )}
-                  {isClientCloudConnected && onPullCloudNow && (
-                    <button
-                      type="button"
-                      disabled={isCloudBusy}
-                      onClick={() => void handlePullCloudClick()}
-                      className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>{tr('Restore from Cloud')}</span>
-                    </button>
-                  )}
-                  {isClientCloudConnected && onDisconnectCloudGoogle && (
-                    <button
-                      type="button"
-                      disabled={isCloudBusy}
-                      onClick={() => void handleDisconnectGoogleClick()}
-                      className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <span>{tr('Disconnect')}</span>
-                    </button>
-                  )}
-                  {!isClientCloudConnected && (
-                    <button
-                      type="button"
-                      disabled={cloudLoading || isCloudBusy}
-                      onClick={() => void loadCloudStatus()}
-                      className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      <RefreshCw className={`h-3.5 w-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
-                      <span>{tr('Refresh')}</span>
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {cloudError && (
-                <div className="mx-5 mb-4 rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
-                  <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  <span>{cloudError}</span>
-                </div>
-              )}
-
-              <div className="border-t border-slate-200/80 dark:border-slate-800/80 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 bg-slate-50/60 dark:bg-slate-950/40">
-                {cloudMetrics.map((metric) => (
-                  <div
-                    key={metric.path}
-                    className="px-3.5 py-3 border-b border-e border-slate-200/70 dark:border-slate-800/70"
-                  >
-                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300 truncate">
-                      {metric.label}
-                    </p>
-                    <div className="mt-1 flex items-baseline justify-between gap-1.5">
-                      <p dir="ltr" className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100 text-start">
-                        {isAnyCloudConnected ? metric.value : metric.local}
-                      </p>
-                      <span dir="ltr" className="font-mono text-[10px] text-slate-400 dark:text-slate-500 truncate">
-                        {metric.path}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </section>
-
-          {/* Section B: Disaster Recovery & Encrypted JSON Backups */}
           {canBackupsRead && (
             <>
-              <div className="border-t border-slate-200/80 dark:border-slate-800/80" />
-
               <section className="space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="space-y-0.5">

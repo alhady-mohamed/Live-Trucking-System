@@ -1,5 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { User as FirebaseAuthUser } from 'firebase/auth';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   AlertNotification,
   AlertRule,
@@ -23,19 +22,7 @@ import {
   setAuthToken,
   setPreviewRoleHeader,
 } from './lib/api.ts';
-import {
-  signInWithGoogle,
-  signOutFirebase,
-  subscribeFirebaseAuth,
-} from './firebase.ts';
-import {
-  extractFriendlyFirestoreError,
-  pullWorkspaceFromClientFirestore,
-  pushWorkspaceToClientFirestore,
-  resetClientCloudCache,
-  type WorkspaceSectionId,
-  type WorkspaceSnapshotPayload,
-} from './lib/cloudBridge.ts';
+import './firebase.ts';
 import { isRtlLocale, LOCALE_LABELS, tr, translate } from './lib/i18n.ts';
 import { setDocumentExportBranding } from './lib/exports.ts';
 import { LocaleProvider } from './context/LocaleContext.tsx';
@@ -162,19 +149,6 @@ export default function App() {
   const [backups, setBackups] = useState<BackupSnapshotMeta[]>([]);
   const [pendingEpods, setPendingEpods] = useState<QueuedEpodPayload[]>([]);
 
-  // Client-side Firebase Auth & Firestore Cloud Sync state
-  const [fbUser, setFbUser] = useState<FirebaseAuthUser | null>(null);
-  const [fbAuthReady, setFbAuthReady] = useState(false);
-  const [cloudSyncing, setCloudSyncing] = useState(false);
-  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(null);
-  const [cloudError, setCloudError] = useState<string | null>(null);
-  const [cloudRestored, setCloudRestored] = useState(false);
-  const [cloudBucketCounts, setCloudBucketCounts] = useState<
-    Partial<Record<WorkspaceSectionId, number>>
-  >({});
-  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const hydrationUidRef = useRef<string | null>(null);
-
   const darkMode =
     themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark);
 
@@ -221,20 +195,6 @@ export default function App() {
     });
   }, [settings]);
 
-  // Subscribe to Firebase Google Auth state (zero-IAM client cloud database access)
-  useEffect(() => {
-    const unsub = subscribeFirebaseAuth((nextUser, ready) => {
-      setFbUser(nextUser);
-      setFbAuthReady(ready);
-      if (!nextUser) {
-        hydrationUidRef.current = null;
-        resetClientCloudCache();
-        setCloudBucketCounts({});
-        setCloudError(null);
-      }
-    });
-    return unsub;
-  }, []);
 
   // Initial server bootstrap check
   const refreshAuthStatus = useCallback(async (): Promise<boolean> => {
@@ -260,93 +220,6 @@ export default function App() {
     void refreshAuthStatus();
   }, [refreshAuthStatus]);
 
-  const syncWorkspaceToCloud = useCallback(
-    async (force = false): Promise<void> => {
-      if (!fbUser?.emailVerified || actualRole?.id !== 'role-super-admin') return;
-      setCloudSyncing(true);
-      try {
-        const res = await apiRequest<{ snapshot: WorkspaceSnapshotPayload }>(
-          '/api/cloud/snapshot'
-        );
-        const result = await pushWorkspaceToClientFirestore(res.snapshot, { force });
-        setCloudBucketCounts(result.bucketCounts);
-        setCloudLastSyncedAt(result.syncedAt);
-        setCloudError(null);
-      } catch (err) {
-        setCloudError(extractFriendlyFirestoreError(err));
-      } finally {
-        setCloudSyncing(false);
-      }
-    },
-    [fbUser, actualRole]
-  );
-
-  const scheduleClientCloudSync = useCallback(() => {
-    if (!fbUser?.emailVerified || actualRole?.id !== 'role-super-admin') return;
-    if (cloudSyncTimerRef.current) {
-      clearTimeout(cloudSyncTimerRef.current);
-    }
-    cloudSyncTimerRef.current = setTimeout(() => {
-      cloudSyncTimerRef.current = null;
-      void syncWorkspaceToCloud(false);
-    }, 650);
-  }, [fbUser, actualRole, syncWorkspaceToCloud]);
-
-  useEffect(() => {
-    return () => {
-      if (cloudSyncTimerRef.current) {
-        clearTimeout(cloudSyncTimerRef.current);
-      }
-    };
-  }, []);
-
-  // Automatic cold-start hydration from Firestore when Firebase Google session is active
-  useEffect(() => {
-    if (!authChecked || !fbAuthReady || !fbUser?.emailVerified) return;
-    const pullKey = `${fbUser.uid}:${user ? actualRole?.id || 'user' : 'guest'}`;
-    if (hydrationUidRef.current === pullKey) return;
-    hydrationUidRef.current = pullKey;
-
-    void (async () => {
-      try {
-        const pull = await pullWorkspaceFromClientFirestore();
-        setCloudBucketCounts(pull.bucketCounts);
-        setCloudError(null);
-
-        if (pull.hasCloudData && !bootstrapped) {
-          const idToken = await fbUser.getIdToken();
-          const hydrated = await apiRequest<{
-            ok: boolean;
-            restored: boolean;
-            bootstrapped: boolean;
-          }>('/api/cloud/hydrate-client', {
-            method: 'POST',
-            body: JSON.stringify({
-              snapshot: pull.snapshot,
-              firebaseIdToken: idToken,
-            }),
-          });
-          if (hydrated.restored) {
-            setCloudRestored(true);
-            await refreshAuthStatus();
-          }
-        } else if (!pull.hasCloudData && user && actualRole?.id === 'role-super-admin') {
-          await syncWorkspaceToCloud(true);
-        }
-      } catch (err) {
-        setCloudError(extractFriendlyFirestoreError(err));
-      }
-    })();
-  }, [
-    authChecked,
-    fbAuthReady,
-    fbUser,
-    bootstrapped,
-    user,
-    actualRole,
-    refreshAuthStatus,
-    syncWorkspaceToCloud,
-  ]);
 
   const refreshPendingQueue = useCallback(async () => {
     const queued = await listPendingEpods();
@@ -591,70 +464,6 @@ export default function App() {
     }
   };
 
-  const handleConnectCloudGoogle = useCallback(async () => {
-    setCloudError(null);
-    hydrationUidRef.current = null;
-    try {
-      await signInWithGoogle();
-    } catch (err) {
-      setCloudError(extractFriendlyFirestoreError(err));
-      throw err;
-    }
-  }, []);
-
-  const handleDisconnectCloudGoogle = useCallback(async () => {
-    await signOutFirebase();
-    resetClientCloudCache();
-    hydrationUidRef.current = null;
-    setCloudBucketCounts({});
-    setCloudLastSyncedAt(null);
-    setCloudRestored(false);
-    setCloudError(null);
-  }, []);
-
-  const handlePullCloudNow = useCallback(async () => {
-    if (!fbUser?.emailVerified) return;
-    setCloudSyncing(true);
-    setCloudError(null);
-    try {
-      const pull = await pullWorkspaceFromClientFirestore();
-      setCloudBucketCounts(pull.bucketCounts);
-      if (!pull.hasCloudData) return;
-
-      const idToken = await fbUser.getIdToken();
-      await apiRequest<{ ok: boolean; restored: boolean }>('/api/cloud/hydrate-client', {
-        method: 'POST',
-        body: JSON.stringify({
-          snapshot: pull.snapshot,
-          force: true,
-          firebaseIdToken: idToken,
-        }),
-      });
-      setCloudRestored(true);
-      await refreshAuthStatus();
-      if (effectiveRole) {
-        const me = await apiRequest<{
-          user: PublicSystemUser;
-          actualRole: RolePreset;
-          role: RolePreset;
-          roles: RolePreset[];
-          settings: SystemSettings;
-        }>('/api/auth/me');
-        setUser(me.user);
-        setActualRole(me.actualRole);
-        setEffectiveRole(me.role);
-        setRoles(me.roles);
-        setSettings(me.settings);
-        await loadWorkspaceData(me.role);
-      }
-    } catch (err) {
-      const friendly = extractFriendlyFirestoreError(err);
-      setCloudError(friendly);
-      throw new Error(friendly);
-    } finally {
-      setCloudSyncing(false);
-    }
-  }, [fbUser, effectiveRole, refreshAuthStatus, loadWorkspaceData]);
 
   const handleAuthenticated = async (payload: {
     token: string;
@@ -675,9 +484,6 @@ export default function App() {
     const firstAllowed = ALL_NAV_ITEMS.find((item) => canAccessPage(payload.role.permissions, item.id));
     if (firstAllowed) setActivePage(firstAllowed.id);
     await loadWorkspaceData(payload.role);
-    if (fbUser?.emailVerified && payload.role.id === 'role-super-admin') {
-      void syncWorkspaceToCloud(false);
-    }
   };
 
   const handleLogout = () => {
@@ -693,9 +499,8 @@ export default function App() {
   const handleWorkspaceMutation = useCallback(
     async (roleToUse: RolePreset) => {
       await loadWorkspaceData(roleToUse);
-      scheduleClientCloudSync();
     },
-    [loadWorkspaceData, scheduleClientCloudSync]
+    [loadWorkspaceData]
   );
 
   // Public Tracking Portal View (no login required)
@@ -742,11 +547,6 @@ export default function App() {
           onToggleDark={() => setThemeMode(darkMode ? 'light' : 'dark')}
           onAuthenticated={(payload) => void handleAuthenticated(payload)}
           onOpenPublicTracking={(code) => setPublicTrackCode(code || 'SOM-2026-4810')}
-          cloudEmail={fbUser?.emailVerified ? fbUser.email : null}
-          cloudRestored={cloudRestored}
-          cloudError={cloudError}
-          onConnectCloudGoogle={handleConnectCloudGoogle}
-          onDisconnectCloudGoogle={handleDisconnectCloudGoogle}
         />
         <OfflineIndicator
           pendingCount={pendingEpods.length}
@@ -935,24 +735,9 @@ export default function App() {
               onChangeLocale={setLocale}
               onChangeThemeMode={setThemeMode}
               onChangeSystemColor={setSystemColor}
-              onSettingsUpdated={(nextSettings) => {
-                setSettings(nextSettings);
-                scheduleClientCloudSync();
-              }}
-              onUserUpdated={(nextUser) => {
-                setUser(nextUser);
-                scheduleClientCloudSync();
-              }}
+              onSettingsUpdated={(nextSettings) => setSettings(nextSettings)}
+              onUserUpdated={(nextUser) => setUser(nextUser)}
               onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
-              cloudUserEmail={fbUser?.emailVerified ? fbUser.email : null}
-              cloudSyncing={cloudSyncing}
-              cloudLastSyncedAt={cloudLastSyncedAt}
-              cloudError={cloudError}
-              cloudBucketCounts={cloudBucketCounts}
-              onConnectCloudGoogle={handleConnectCloudGoogle}
-              onDisconnectCloudGoogle={handleDisconnectCloudGoogle}
-              onSyncCloudNow={() => syncWorkspaceToCloud(true)}
-              onPullCloudNow={handlePullCloudNow}
               searchQuery={pageSearch.settings ?? ''}
               onSearchChange={(q) => setSearchForPage('settings', q)}
             />

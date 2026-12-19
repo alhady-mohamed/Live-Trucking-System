@@ -70,6 +70,28 @@ export function handleFirestoreError(
 
 export function extractFriendlyFirestoreError(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const combined = `${code} ${raw}`.toLowerCase();
+
+  if (combined.includes('auth/popup-closed-by-user')) {
+    return 'Google sign-in popup was closed before completing authentication.';
+  }
+  if (combined.includes('auth/popup-blocked')) {
+    return 'Browser blocked the Google sign-in popup. Please allow popups for this site and try again.';
+  }
+  if (combined.includes('auth/cancelled-popup-request')) {
+    return 'A Google sign-in window is already open. Please complete or close it before trying again.';
+  }
+  if (combined.includes('auth/unauthorized-domain')) {
+    return 'This preview domain is not yet authorized in Firebase Authentication.';
+  }
+  if (combined.includes('auth/web-storage-unsupported')) {
+    return 'Third-party browser storage is blocked. Enable site storage/cookies for Google sign-in and retry.';
+  }
+
   try {
     const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
     if (typeof parsed.error === 'string' && parsed.error.length > 0) {
@@ -79,7 +101,7 @@ export function extractFriendlyFirestoreError(err: unknown): string {
       ) {
         const email = parsed.authInfo?.email || auth.currentUser?.email;
         return email
-          ? `Account ${email} does not have admin permission on database ${firebaseConfig.firestoreDatabaseId}. Sign in with the project owner Google account (meta.mainacount@gmail.com).`
+          ? `Account ${email} does not have admin permission on database ${firebaseConfig.firestoreDatabaseId}. Sign in with the project owner Google account.`
           : `Missing Firestore permissions on database ${firebaseConfig.firestoreDatabaseId}.`;
       }
       return parsed.error;
@@ -113,11 +135,31 @@ if (typeof window !== 'undefined') {
   void testConnection();
 }
 
+let pendingGoogleSignIn: Promise<User> | null = null;
+
 export async function signInWithGoogle(): Promise<User> {
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  return cred.user;
+  if (pendingGoogleSignIn) {
+    return pendingGoogleSignIn;
+  }
+
+  const run = (async () => {
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: 'select_account' });
+    try {
+      const cred = await signInWithPopup(auth, provider);
+      return cred.user;
+    } catch (err) {
+      if (auth.currentUser?.emailVerified) {
+        return auth.currentUser;
+      }
+      throw new Error(extractFriendlyFirestoreError(err));
+    } finally {
+      pendingGoogleSignIn = null;
+    }
+  })();
+
+  pendingGoogleSignIn = run;
+  return run;
 }
 
 export async function signOutFirebase(): Promise<void> {

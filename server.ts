@@ -3329,9 +3329,14 @@ app.post('/api/cloud/hydrate-client', async (req: AuthedRequest, res) => {
   let isVerifiedCloudOwner = false;
   if (!isSuperAdminSession) {
     const idTokenToCheck = body.firebaseIdToken?.trim() || bearerToken;
-    if (idTokenToCheck) {
+    const configuredOwnerEmail = process.env.FIREBASE_OWNER_EMAIL?.trim().toLowerCase();
+    if (idTokenToCheck && configuredOwnerEmail) {
       const decoded = await verifyFirebaseAdminIdToken(idTokenToCheck);
-      if (decoded && decoded.emailVerified && decoded.email === 'meta.mainacount@gmail.com') {
+      if (
+        decoded &&
+        decoded.emailVerified &&
+        decoded.email?.toLowerCase() === configuredOwnerEmail
+      ) {
         isVerifiedCloudOwner = true;
       }
     }

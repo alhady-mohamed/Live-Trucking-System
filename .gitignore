@@ -1,11 +1,28 @@
+# Dependencies & build outputs
 node_modules/
 build/
 dist/
+dev-dist/
 coverage/
+*.tsbuildinfo
+server.js
+
+# OS & logs
 .DS_Store
+Thumbs.db
 *.log
+
+# Environment variables & local secrets
 .env*
 !.env.example
+*service-account*.json
+*firebase-adminsdk*.json
+*.pem
+*.key
+
+# Local database snapshots & caches
 .data/
 .gmp_cache/
 
+# Internal workspace metadata
+.aistudio/
