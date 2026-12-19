@@ -11,6 +11,8 @@ Built for Somalia and Horn of Africa trade corridors.
 ![Express](https://img.shields.io/badge/Express-Node.js-1E293B?style=flat-square&logo=express&logoColor=white)
 ![PWA](https://img.shields.io/badge/PWA-Offline_Ready-0D9488?style=flat-square)
 
+Built by **[Eng. Mohamed Alhady](https://mohamedalhady.com)**
+
 </div>
 
 ---
@@ -142,3 +144,11 @@ On first launch, you will be prompted to set up the initial **Super Admin** pass
 - **First-Run Bootstrap:** No default hardcoded admin password is shipped; the first administrator claims the workspace via `/api/auth/bootstrap-admin` (or `ADMIN_PASSCODE` if configured).
 - **Secret Hygiene:** `.env*` files, local runtime data (`.data/`), service account JSON credentials, and build outputs are excluded via `.gitignore`.
 - **Production Hosting:** Supports both stateful Node.js servers (`npm run build && npm start`) and Vercel deployments (`vercel.json`), where `SESSION_SECRET` should always be set.
+
+---
+
+## Author
+
+Built & maintained by **Eng. Mohamed Alhady**  
+Website: [mohamedalhady.com](https://mohamedalhady.com)
+
