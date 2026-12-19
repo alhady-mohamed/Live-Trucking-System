@@ -1070,6 +1070,61 @@
         "snapshotCreatedAt",
         "createdAt"
       ]
+    },
+    "WorkspaceBucket": {
+      "title": "WorkspaceBucket",
+      "description": "Admin-only synchronized workspace section document holding native maps/lists for Sahan Xamuul full persistence.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "section": {
+          "type": "string",
+          "enum": [
+            "meta",
+            "settings",
+            "branding",
+            "users",
+            "roles",
+            "shipments",
+            "customers",
+            "loadRequests",
+            "vehicles",
+            "inventory",
+            "epods",
+            "notifications",
+            "alertRules",
+            "historyActions",
+            "auditLogs",
+            "backups"
+          ]
+        },
+        "payload": {
+          "type": "object"
+        },
+        "items": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "ownerId", "section", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1140,6 +1195,10 @@
     "/backups/{backupId}": {
       "schema": { "$ref": "#/entities/BackupSnapshotRecord" },
       "description": "Settings disaster recovery backup snapshot metadata."
+    },
+    "/workspaceBuckets/{bucketId}": {
+      "schema": { "$ref": "#/entities/WorkspaceBucket" },
+      "description": "Admin-only synchronized workspace sections (users, settings, branding, and operational collections)."
     }
   }
 }

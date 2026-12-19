@@ -421,6 +421,23 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidWorkspaceBucket(data) {
+      return data.keys().hasAll(['id', 'ownerId', 'section', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'ownerId', 'section', 'payload', 'items', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.ownerId) &&
+        data.section in [
+          'meta', 'settings', 'branding', 'users', 'roles',
+          'shipments', 'customers', 'loadRequests', 'vehicles',
+          'inventory', 'epods', 'notifications', 'alertRules',
+          'historyActions', 'auditLogs', 'backups'
+        ] &&
+        (!('payload' in data) || data.payload is map) &&
+        (!('items' in data) || (data.items is list && data.items.size() <= 500 && (data.items.size() == 0 || data.items[0] is map))) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION: /users/{userId} (Public-Safe Profile + Isolated PII Subcollection)
     // =========================================================================
@@ -967,6 +984,36 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if isAdmin() && isValidId(backupId);
+    }
+
+    // =========================================================================
+    // FULL WORKSPACE SYNC BUCKETS (ADMIN-ONLY): /workspaceBuckets/{bucketId}
+    // =========================================================================
+    match /workspaceBuckets/{bucketId} {
+      allow get: if isAdmin() && isValidId(bucketId);
+      allow list: if isAdmin();
+
+      allow create: if isVerified() &&
+        isValidId(bucketId) &&
+        isValidWorkspaceBucket(incoming()) &&
+        incoming().id == bucketId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isAdmin();
+
+      allow update: if isVerified() &&
+        isValidId(bucketId) &&
+        isValidWorkspaceBucket(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().section == existing().section &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['payload', 'items', 'updatedAt']) &&
+        isAdmin();
+
+      allow delete: if isAdmin() && isValidId(bucketId);
     }
   }
 }

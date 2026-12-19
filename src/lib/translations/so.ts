@@ -687,6 +687,8 @@ export const SO_PHRASES: Record<string, string> = {
   'WMS Store Command synced {0} -> {1} {2}{3}.': 'Amarka WMS wuxuu isku xiray {0} -> {1} {2}{3}.',
   'WMS sync failed.': 'Isku-xirka WMS wuu fashilmay.',
   'Warehouse & Hub Inventory': 'Bakhaarada & Kaydka Xarumaha',
+  'Track corridor warehouse stock levels, zone allocations, and reorder thresholds.':
+    'La soco heerarka kaydka bakhaarada, qaybaha kaydinta, iyo xadka dib-u-dalbashada.',
   'Track corridor warehouse stock levels, reorder thresholds, and inbound WMS webhook syncs.':
     'La soco heerarka kaydka bakhaarada, xadka dib-u-dalbashada, iyo xiriirka WMS webhook.',
   'All Warehouse Stock': 'Dhammaan Kaydka Bakhaarka',
@@ -698,7 +700,10 @@ export const SO_PHRASES: Record<string, string> = {
   'Total Units On Hand': 'Wadarta Cutubyada Yaalla',
   '{0} reserved in sheds': '{0} oo xiran / loo qoondeeyay',
   'Healthy Stock': 'Kayd Caafimaad Qaba',
+  '{0} units available free': '{0} cutub oo bannaan',
   '{0} WMS webhook synced': '{0} WMS webhook la xiray',
+  '02. Ledger Telemetry': '02. Xogta Diiwaanka',
+  'Last Updated': 'Markii u Dambaysay ee La Beddelay',
   'Below reorder threshold': 'Ka hooseeya xadka dib-u-dalbashada',
   'All SKUs above threshold': 'Dhammaan SKU-yadu way ka sarreeyaan xadka',
   '{0} of {1} SKU(s)': '{0} ka mid ah {1} SKU',
@@ -723,6 +728,16 @@ export const SO_PHRASES: Record<string, string> = {
   'Nominal': 'Caadi ah',
   'View SKU dossier & stock breakdown': 'Eeg faylka SKU & faahfaahinta kaydka',
   'View details for {0}': 'Eeg faahfaahinta {0}',
+  'Edit SKU & stock levels': 'Wax ka beddel SKU & tirada kaydka',
+  'Edit SKU': 'Beddel SKU',
+  'Edit Warehouse SKU': 'Wax ka Beddel SKU Bakhaarka',
+  'Delete SKU': 'Tirtir SKU',
+  'Delete Warehouse SKU': 'Tirtir SKU Bakhaarka',
+  'Updated warehouse SKU {0}.': 'Waa la cusboonaysiiyay SKU-ga bakhaarka {0}.',
+  'Deleted warehouse SKU {0}.': 'Waa la tirtiray SKU-ga bakhaarka {0}.',
+  'Failed to delete SKU.': 'Way fashilantay tirtirista SKU-ga.',
+  'Are you sure you want to delete this warehouse SKU from the inventory ledger? This action cannot be undone.':
+    'Ma hubtaa inaad ka tirtirto SKU-gan diiwaanka bakhaarka? Tallaabadan dib looma celin karo.',
   'Adjust stock levels & zone': 'Wax ka beddel heerka kaydka & aagga',
   'Adjust stock for {0}': 'Beddel kaydka {0}',
   'Sync via WMS webhook': 'Ku xir WMS webhook',
@@ -1514,4 +1529,102 @@ export const SO_PHRASES: Record<string, string> = {
     'Ma hubtaa inaad gaariga "{0}" ({1}) ka saarto Diiwaanka Baabuurta & Trailers-ka? Diiwaanka shixnadihii hore wuu sii jiri doonaa.',
   'This vehicle is currently On-Trip and cannot be deleted until its active shipment is delivered.':
     'Gaarigan wuxuu hadda ku jiraa safar (On-Trip), lamana tirtiri karo ilaa rarka firfircoon la gaarsiiyo.',
+  // Toolbar Export Dropdown & Bulk Import
+  'Export': 'Dhoofi (Export)',
+  'Download PDF': 'Soo Degso PDF',
+  'Download CSV': 'Soo Degso CSV',
+  'Bulk Import': 'Soo Geli Wadareed (Bulk Import)',
+  'Bulk Import — {0}': 'Soo Gelin Wadareed — {0}',
+  'Download the CSV template, fill in your rows, and upload to batch import.':
+    'Soo degso qaabka CSV (template), ku buuxi xogtaada, kadibna soo geli si wadajir ah loo diiwaangeliyo.',
+  '1. Download CSV Template': '1. Soo Degso Qaabka CSV (Template)',
+  'Keep the header column names unchanged when adding records in Excel or Google Sheets.':
+    'Ha beddelin magacyada tiirarka kore (headers) marka aad xogta ku darayso Excel ama Google Sheets.',
+  'Download Template (.csv)': 'Soo Degso Template (.csv)',
+  '2. Upload Filled CSV File': '2. Soo Geli Faylka CSV ee La Buuxiyay',
+  'Click to select a .csv file': 'Guji si aad u doorato fayl .csv ah',
+  '{0} valid data row(s) ready to import.': '{0} sadar oo xog sax ah ayaa diyaar u ah soo gelinta.',
+  'UTF-8 CSV files up to 500 records per batch': 'Faylasha UTF-8 CSV ilaa 500 oo diiwaan mar kasta',
+  'Clear file': 'Nadiifi faylka',
+  'The selected CSV file has no data rows. Download the template and add at least one row.':
+    'Faylka CSV ee la doortay kuma jiro wax xog ah. Soo degso template-ka oo ku dar ugu yaraan hal sadar.',
+  'Maximum 500 rows per batch; only the first 500 rows are queued.':
+    'Ugu badnaan 500 sadar mar kasta; 500 ee ugu horreeya oo keliya ayaa la geliyay safka.',
+  'Unable to read the uploaded CSV file.': 'Lama akhrin karin faylka CSV ee la soo geliyay.',
+  'Imported {0} record(s) into {1}.': 'Waxaa {0} diiwaan si guul leh loogu daray {1}.',
+  '{0} skipped': '{0} waa la dhaafay',
+  'Bulk import failed.': 'Soo gelinta wadareed way fashilantay.',
+  'Preview ({0} total row(s))': 'Horudhac (wadarta {0} sadar)',
+  'Importing...': 'Waa la soo gelinayaa...',
+  'Import {0} Record(s)': 'Soo Geli {0} Diiwaan',
+  'Corridor Shipments': 'Shixnadaha Waddooyinka',
+  'Warehouse Inventory SKUs': 'Alaabta & SKU-yada Bakhaarada',
+  'Operating Cities & Hubs': 'Magaalooyinka & Xarumaha Rarista',
+  // Professional Export Template & Institution Header/Footer
+  'Preview Template': 'Eeg Qaabka (Preview)',
+  'Header, table & footer layout': 'Madaxa, shaxda & hoosta dukumeentiga',
+  'Official A4 report (.pdf)': 'Warbixin A4 rasmi ah (.pdf)',
+  'Spreadsheet export (.csv)': 'Fayl xisaabeed (.csv)',
+  'Document Export Preview': 'Horudhaca Qaabka Dukumeentiga',
+  '{0} · {1} record(s)': '{0} · {1} diiwaan',
+  'Institution Document Header': 'Madaxa Dukumeentiga Hay’adda',
+  'Institution Document Footer': 'Hoosta Dukumeentiga Hay’adda',
+  'Records: {0}': 'Diiwaanno: {0}',
+  'Total Records: {0}': 'Wadarta Diiwaannada: {0}',
+  'Somalia Freight Network': 'Shabakadda Xamuulka Soomaaliya',
+  'No records available for export.': 'Ma jiraan xog diyaar u ah dhoofinta.',
+  'Showing first {0} of {1} rows in preview; downloaded PDF/CSV includes all rows.':
+    'Waxaa muuqda {0} ee ugu horreeya oo ka mid ah {1} sadar; PDF/CSV-ga la dejiyo wuxuu ka kooban yahay dhammaan xogta.',
+  'Page 1 of 1': 'Bogga 1aad ee 1',
+  'Using uploaded institution header/footer from Settings.':
+    'Waxaa la adeegsanayaa madax/hoos hay’adeedka laga soo geliyay Settings.',
+  'Upload a custom institution header or footer in Settings > Company & Workflow.':
+    'Ka soo geli madax (header) ama hoos (footer) gaar ah Settings > Company & Workflow.',
+  'Configure organization identity, document header & footer, appearance, corridor workflow rules, and encrypted backups.':
+    'Habee aqoonsiga hay’adda, madaxa & hoosta dukumeentiga, muuqaalka, xeerarka shaqada, iyo kaydinta sirta ah.',
+  'Document Export Header & Footer': 'Madaxa & Hoosta Dukumeentiyada (Header & Footer)',
+  'Upload your institution letterhead header and footer images. Every PDF report and document preview exported across all pages will automatically apply this template.':
+    'Soo geli sawirrada madaxa (header) iyo hoosta (footer) waraaqaha rasmiga ah ee hay’addaada. Dhammaan PDF-yada iyo horudhacyada laga dhoofiyo bogag kasta si toos ah ayay u adeegsan doonaan qaabkan.',
+  'Test Export Template (.pdf)': 'Tijaabi Qaabka (.pdf)',
+  'Institution Header Image': 'Sawirka Madaxa Hay’adda (Header)',
+  'Displayed at the top of every exported PDF page.': 'Waxaa laga soo bandhigaa korka bog kasta oo PDF ah.',
+  'No custom header uploaded': 'Madax gaar ah lama soo gelin',
+  'PNG, JPG, WebP or SVG · Recommended 1600×260 px': 'PNG, JPG, WebP ama SVG · La taliyay 1600×260 px',
+  'Uploading...': 'Waa la soo gelinayaa...',
+  'Replace Header': 'Beddel Madaxa',
+  'Upload Header': 'Soo Geli Madaxa',
+  'Institution Footer Image': 'Sawirka Hoosta Hay’adda (Footer)',
+  'Displayed at the bottom of every exported PDF page.': 'Waxaa laga soo bandhigaa hoosta bog kasta oo PDF ah.',
+  'No custom footer uploaded': 'Hoos gaar ah lama soo gelin',
+  'PNG, JPG, WebP or SVG · Recommended 1600×180 px': 'PNG, JPG, WebP ama SVG · La taliyay 1600×180 px',
+  'Replace Footer': 'Beddel Hoosta',
+  'Upload Footer': 'Soo Geli Hoosta',
+  'Live Document Export Preview': 'Horudhac Toos ah oo Qaabka Dukumeentiga',
+  'Custom Institution Letterhead Active': 'Madax/Hoos Gaar ah ayaa Shaqeynaya',
+  'Default Corporate Letterhead': 'Qaabka Caadiga ah ee Shirkadda',
+  'Active Shipments & Corridor Report': 'Warbixinta Shixnadaha Firfircoon',
+  'Code': 'Koodh',
+  'Amount': 'Lacagta',
+  'Image file is too large. Please choose an image under 8 MB.':
+    'Faylka sawirku aad buu u weyn yahay. Fadlan dooro sawir ka yar 8 MB.',
+  'Document export header uploaded and applied to all reports.':
+    'Madaxa dukumeentiga waa la soo geliyay waxaana lagu dabaqay dhammaan warbixinnada.',
+  'Document export footer uploaded and applied to all reports.':
+    'Hoosta dukumeentiga waa la soo geliyay waxaana lagu dabaqay dhammaan warbixinnada.',
+  'Unable to upload image.': 'Lama soo gelin karin sawirka.',
+  'Custom document header removed. Default corporate letterhead restored.':
+    'Madaxii gaarka ahaa waa laga saaray. Waxaa la soo celiyay qaabkii caadiga ahaa.',
+  'Custom document footer removed.': 'Hoostii gaarka ahayd waa laga saaray.',
+  'Unable to remove image.': 'Lama saari karin sawirka.',
+  // Zero-IAM Client Cloud Database Sync
+  'Connect Cloud Database (Google)': 'Ku Xir Kaydka Cloud (Google)',
+  'Cloud Database Linked': 'Kaydka Cloud Waa La Xiray',
+  'Cloud Database Restored': 'Xogta Kaydka Cloud Waa La Soo Celiyay',
+  'Restore from Cloud': 'Ka Soo Celi Cloud',
+  'Synced all workspace collections to Cloud Firestore ({0}).':
+    'Dhammaan xogta goobta shaqada waxaa lala mideeyay Cloud Firestore ({0}).',
+  'Connected Google account to Cloud Firestore database.':
+    'Akoonka Google waxaa lagu xiray kaydka Cloud Firestore.',
+  'Restored latest workspace state from Cloud Firestore.':
+    'Waxaa Cloud Firestore laga soo celiyay xaaladdii ugu dambaysay ee shaqada.',
 };

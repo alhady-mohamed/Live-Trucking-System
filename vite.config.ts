@@ -10,6 +10,35 @@ export default defineConfig(() => {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'safe-pwa-dev-entry-guard',
+        enforce: 'pre',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const url = req.url?.split('?')[0];
+            if (url === '/@vite-plugin-pwa/pwa-entry-point-loaded') {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+              res.end('export default function registerDevSW() {}\n');
+              return;
+            }
+            next();
+          });
+        },
+        resolveId(id) {
+          if (id === '/@vite-plugin-pwa/pwa-entry-point-loaded') {
+            return '\0safe-pwa-dev-entry-point';
+          }
+          return null;
+        },
+        load(id) {
+          if (id === '\0safe-pwa-dev-entry-point') {
+            return 'export default function registerDevSW() {}';
+          }
+          return null;
+        },
+      },
       VitePWA({
         registerType: 'autoUpdate',
         injectRegister: false,

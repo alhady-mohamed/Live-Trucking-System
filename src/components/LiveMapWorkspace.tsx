@@ -30,6 +30,7 @@ import {
   PageTabBar,
 } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 
 interface LiveMapWorkspaceProps {
   shipments: Shipment[];
@@ -241,6 +242,81 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
               </button>
             )}
           </>
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={{
+              fileNameBase: 'sahan-xamuul-shipments',
+              pdfTitle: 'Corridor Shipments Ledger',
+              pdfSubtitle: 'Live Fleet Telemetry & Dispatch Status',
+              headers: [
+                'Tracking Code',
+                'Origin',
+                'Destination',
+                'Customer',
+                'Cargo',
+                'Weight (kg)',
+                'Vehicle Plate',
+                'Driver',
+                'Status',
+                'Rate (USD)',
+              ],
+              rows: filtered.map((s) => [
+                s.trackingCode,
+                s.originCity,
+                s.destinationCity,
+                s.customerName,
+                s.cargoTitle,
+                s.cargoWeightKg,
+                s.vehiclePlate,
+                s.driverName,
+                s.status,
+                s.rateUsd,
+              ]),
+            }}
+            importConfig={
+              canCreate || hasPermission(permissions, 'map', 'live_tracking', 'import')
+                ? {
+                    entityLabel: tr(locale, 'Corridor Shipments'),
+                    templateFileName: 'sahan-shipments-template.csv',
+                    templateHeaders: [
+                      'originCity',
+                      'destinationCity',
+                      'cargoTitle',
+                      'customerName',
+                      'cargoWeightKg',
+                      'packageCount',
+                      'priority',
+                      'rateUsd',
+                      'vehiclePlate',
+                      'driverName',
+                    ],
+                    templateSampleRows: [
+                      [
+                        'Muqdisho',
+                        'Hargeysa',
+                        'Electronics & Solar Inverters',
+                        'Horn Solar Supplies Ltd',
+                        14500,
+                        180,
+                        'Priority',
+                        2400,
+                        'SL-4821-A',
+                        'Cabdiqaadir Cali',
+                      ],
+                    ],
+                    onImportRows: async (records) => {
+                      const res = await apiRequest<{ imported: number; skipped: number }>(
+                        '/api/bulk-import/shipments',
+                        { method: 'POST', body: JSON.stringify({ rows: records }) }
+                      );
+                      onShipmentsChanged();
+                      return res;
+                    },
+                  }
+                : undefined
+            }
+          />
         }
       />
 

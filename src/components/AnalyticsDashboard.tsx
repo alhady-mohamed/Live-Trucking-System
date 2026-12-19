@@ -1,22 +1,21 @@
 import React, { useMemo, useState } from 'react';
-import { ArrowUpDown, BarChart3, Download, FileSpreadsheet, FileText, Truck } from 'lucide-react';
+import { ArrowUpDown, BarChart3, FileSpreadsheet, Truck } from 'lucide-react';
 import type {
   CurrencyCode,
   RolePermissionMatrix,
   Shipment,
   ShipmentStatus,
 } from '../types/logistics.ts';
-import { downloadExecutiveReportPdf, downloadSafeCsv } from '../lib/exports.ts';
+import { downloadExecutiveReportPdf } from '../lib/exports.ts';
 import { hasPermission } from '../lib/rbac.ts';
 import { formatMoney } from '../lib/somaliaCorridors.ts';
 import { useTranslation } from '../context/LocaleContext.tsx';
 import {
-  BANNER_GLASS_PRIMARY_BTN,
-  BANNER_GLASS_SECONDARY_BTN,
   FilterTabGroup,
   PageTabBar,
 } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 
 interface AnalyticsSummary {
   kpis: {
@@ -119,40 +118,6 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
     }
   };
 
-  const handleExportCsv = () => {
-    downloadSafeCsv(
-      `sahan-xamuul-shipments-${new Date().toISOString().slice(0, 10)}.csv`,
-      [
-        'Tracking Code',
-        'Origin',
-        'Destination',
-        'Customer',
-        'Cargo',
-        'Weight (kg)',
-        'Status',
-        'Vehicle Plate',
-        'Carrier',
-        'Progress %',
-        'Rate (USD)',
-        'ePOD Verified',
-      ],
-      ledgerRows.map((s) => [
-        s.trackingCode,
-        s.originCity,
-        s.destinationCity,
-        s.customerName,
-        s.cargoTitle,
-        s.cargoWeightKg,
-        s.status,
-        s.vehiclePlate,
-        s.carrierName,
-        s.progressPct,
-        s.rateUsd,
-        s.epodVerified ? 'Yes' : 'No',
-      ])
-    );
-  };
-
   const handleExportPdf = () => {
     downloadExecutiveReportPdf({
       companyName,
@@ -214,26 +179,71 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
-        actions={
+        toolbarActions={
           canExport ? (
-            <>
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                className={BANNER_GLASS_SECONDARY_BTN}
-              >
-                <Download className="h-3.5 w-3.5 text-sky-200" />
-                <span>{tr('Export CSV')}</span>
-              </button>
-              <button
-                type="button"
-                onClick={handleExportPdf}
-                className={BANNER_GLASS_PRIMARY_BTN}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span>{tr('Executive PDF Report')}</span>
-              </button>
-            </>
+            <ToolbarDataMenu
+              exportConfig={
+                activeTab === 'scorecard'
+                  ? {
+                      fileNameBase: 'sahan-xamuul-carrier-scorecard',
+                      pdfTitle: 'Carrier Performance Scorecard',
+                      companyName,
+                      onCustomPdf: handleExportPdf,
+                      headers: [
+                        'Carrier',
+                        'Total Loads',
+                        'Delivered',
+                        'Delayed',
+                        'On-Time %',
+                        'Tonnage (t)',
+                        'Revenue (USD)',
+                      ],
+                      rows: filteredScorecard.map((c) => [
+                        c.carrierName,
+                        c.loads,
+                        c.delivered,
+                        c.delayed,
+                        c.onTimeRate,
+                        c.tonnage,
+                        c.revenueUsd,
+                      ]),
+                    }
+                  : {
+                      fileNameBase: 'sahan-xamuul-shipments',
+                      pdfTitle: 'Executive Logistics Report',
+                      companyName,
+                      onCustomPdf: handleExportPdf,
+                      headers: [
+                        'Tracking Code',
+                        'Origin',
+                        'Destination',
+                        'Customer',
+                        'Cargo',
+                        'Weight (kg)',
+                        'Status',
+                        'Vehicle Plate',
+                        'Carrier',
+                        'Progress %',
+                        'Rate (USD)',
+                        'ePOD Verified',
+                      ],
+                      rows: ledgerRows.map((s) => [
+                        s.trackingCode,
+                        s.originCity,
+                        s.destinationCity,
+                        s.customerName,
+                        s.cargoTitle,
+                        s.cargoWeightKg,
+                        s.status,
+                        s.vehiclePlate,
+                        s.carrierName,
+                        s.progressPct,
+                        s.rateUsd,
+                        s.epodVerified ? 'Yes' : 'No',
+                      ]),
+                    }
+              }
+            />
           ) : undefined
         }
       />

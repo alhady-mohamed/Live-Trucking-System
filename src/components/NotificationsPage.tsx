@@ -40,6 +40,7 @@ import {
   PageTabBar,
 } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch, ToolbarSelect } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 
 interface NotificationsPageProps {
   notifications: AlertNotification[];
@@ -444,6 +445,75 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
               </button>
             )}
           </>
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={
+              activeTab === 'inbox'
+                ? {
+                    fileNameBase: 'sahan-xamuul-alerts-inbox',
+                    pdfTitle: 'Operations Alerts Inbox',
+                    headers: ['Title', 'Category', 'Channel', 'Trigger', 'Tracking Code', 'Status', 'Created At'],
+                    rows: filteredInbox.map((n) => [
+                      n.title,
+                      n.category,
+                      n.channel,
+                      n.triggerEvent,
+                      n.trackingCode || '-',
+                      n.read ? 'Read' : 'Unread',
+                      new Date(n.createdAt).toLocaleString(locale),
+                    ]),
+                  }
+                : {
+                    fileNameBase: 'sahan-xamuul-alert-rules',
+                    pdfTitle: 'Automated Alert Rules',
+                    headers: ['Rule Name', 'Trigger Event', 'Channels', 'Recipient Target', 'Webhook URL', 'Enabled'],
+                    rows: filteredRules.map((r) => [
+                      r.name,
+                      r.triggerEvent,
+                      r.channels.join(', '),
+                      r.recipientTarget,
+                      r.webhookUrl || '-',
+                      r.enabled ? 'Enabled' : 'Paused',
+                    ]),
+                  }
+            }
+            importConfig={
+              activeTab === 'rules' &&
+              (canManageRules || hasPermission(permissions, 'notifications', 'rules', 'import'))
+                ? {
+                    entityLabel: tr('Automated Alert Rules'),
+                    templateFileName: 'sahan-alert-rules-template.csv',
+                    templateHeaders: [
+                      'name',
+                      'triggerEvent',
+                      'channels',
+                      'recipientTarget',
+                      'webhookUrl',
+                      'enabled',
+                    ],
+                    templateSampleRows: [
+                      [
+                        'Berbera Corridor Delay SMS',
+                        'Delayed',
+                        'email;sms',
+                        'ops-desk@sahanxamuul.so',
+                        '',
+                        'true',
+                      ],
+                    ],
+                    onImportRows: async (records) => {
+                      const res = await apiRequest<{ imported: number; skipped: number }>(
+                        '/api/bulk-import/alert_rules',
+                        { method: 'POST', body: JSON.stringify({ rows: records }) }
+                      );
+                      onDataChanged();
+                      return res;
+                    },
+                  }
+                : undefined
+            }
+          />
         }
       />
 

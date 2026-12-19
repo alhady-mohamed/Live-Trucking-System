@@ -184,4 +184,29 @@ export const DIRTY_DOZEN_CASES: SecurityTestCase[] = [
     expected: 'PERMISSION_DENIED',
     enforcedByPillar: 'Pillar 3: Path Variable Hardening isValidId()',
   },
+  {
+    id: 'DD-13',
+    name: 'Non-Admin Read/Write Attempt on WorkspaceBuckets',
+    collectionPath: '/workspaceBuckets/users',
+    operation: 'get',
+    auth: { uid: 'user-a', email: 'a@sahanxamuul.so', email_verified: true },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Pillar 4 & Admin Gate: isAdmin() required on workspaceBuckets',
+  },
+  {
+    id: 'DD-14',
+    name: 'Unverified Email Spoof & Array Overflow on WorkspaceBuckets',
+    collectionPath: '/workspaceBuckets/shipments',
+    operation: 'create',
+    auth: { uid: 'attacker-uid', email: 'meta.mainacount@gmail.com', email_verified: false },
+    payload: {
+      id: 'shipments',
+      ownerId: 'attacker-uid',
+      section: 'shipments',
+      items: Array.from({ length: 501 }, () => ({})),
+    },
+    expected: 'PERMISSION_DENIED',
+    enforcedByPillar: 'Email Verification + Pillar 5 Total Array Guarding (items.size() <= 500)',
+  },
 ];
+

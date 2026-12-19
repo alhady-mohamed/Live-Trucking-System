@@ -4,15 +4,14 @@ import {
   Boxes,
   CheckCircle2,
   Clock,
-  Eye,
   Layers,
   MapPin,
   Package,
+  Pencil,
   Plus,
   Save,
   ShieldCheck,
-  SlidersHorizontal,
-  Webhook,
+  Trash2,
   X,
 } from 'lucide-react';
 import type { InventoryItem, RolePermissionMatrix, SomaliHub } from '../types/logistics.ts';
@@ -22,16 +21,15 @@ import { resolveOperatingHubs } from '../lib/somaliaCorridors.ts';
 import { FormModal } from './FormModal.tsx';
 import {
   BANNER_GLASS_PRIMARY_BTN,
-  BANNER_GLASS_SECONDARY_BTN,
   PageTabBar,
 } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch, ToolbarSelect } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface InventoryModuleProps {
   items: InventoryItem[];
   hubs?: SomaliHub[];
-  webhookSecretConfigured: boolean;
   permissions: RolePermissionMatrix;
   onDataChanged: () => void;
   searchQuery?: string;
@@ -41,7 +39,6 @@ interface InventoryModuleProps {
 export const InventoryModule: React.FC<InventoryModuleProps> = ({
   items,
   hubs,
-  webhookSecretConfigured,
   permissions,
   onDataChanged,
   searchQuery: controlledSearch,
@@ -55,9 +52,14 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
   const skuQuery = controlledSearch !== undefined ? controlledSearch : localSkuQuery;
   const setSkuQuery = onSearchChange ?? setLocalSkuQuery;
   const [showAddSkuModal, setShowAddSkuModal] = useState(false);
-  const [showWmsModal, setShowWmsModal] = useState(false);
   const [viewingItem, setViewingItem] = useState<InventoryItem | null>(null);
   const [editingItem, setEditingItem] = useState<InventoryItem | null>(null);
+  const [deletingItem, setDeletingItem] = useState<InventoryItem | null>(null);
+  const [editSku, setEditSku] = useState('');
+  const [editName, setEditName] = useState('');
+  const [editCategory, setEditCategory] = useState('');
+  const [editHubCity, setEditHubCity] = useState('');
+  const [editUnit, setEditUnit] = useState('');
   const [editOnHand, setEditOnHand] = useState('0');
   const [editReserved, setEditReserved] = useState('0');
   const [editThreshold, setEditThreshold] = useState('0');
@@ -72,14 +74,12 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
   const [quantityOnHand, setQuantityOnHand] = useState('120');
   const [reorderThreshold, setReorderThreshold] = useState('40');
 
-  // Inbound WMS Webhook Simulator
-  const [wmsSku, setWmsSku] = useState(items[1]?.sku || items[0]?.sku || 'BBO-COLD-VAX');
-  const [wmsDelta, setWmsDelta] = useState('-10');
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
   const canWrite = hasPermission(permissions, 'inventory', 'stock', 'write');
   const canUpdate = hasPermission(permissions, 'inventory', 'stock', 'update');
+  const canDelete = canUpdate;
 
   const filtered = useMemo(() => {
     const q = skuQuery.trim().toLowerCase();
@@ -100,14 +100,12 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
     let totalUnitsOnHand = 0;
     let totalReserved = 0;
     let lowStock = 0;
-    let wmsSynced = 0;
     const hubs = new Set<string>();
 
     for (const item of items) {
       totalUnitsOnHand += item.quantityOnHand;
       totalReserved += item.reservedQty;
       if (item.quantityOnHand < item.reorderThreshold) lowStock += 1;
-      if (item.source === 'wms_webhook') wmsSynced += 1;
       if (item.hubCity) hubs.add(item.hubCity);
     }
 
@@ -118,7 +116,6 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
       lowStockCount: lowStock,
       nominalCount: items.length - lowStock,
       activeHubCount: hubs.size,
-      wmsSyncedCount: wmsSynced,
     };
   }, [items]);
 
@@ -140,15 +137,15 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
 
   const openEditModal = (item: InventoryItem) => {
     setEditingItem(item);
+    setEditSku(item.sku);
+    setEditName(item.name);
+    setEditCategory(item.category);
+    setEditHubCity(item.hubCity);
+    setEditUnit(item.unit);
     setEditOnHand(String(item.quantityOnHand));
     setEditReserved(String(item.reservedQty));
     setEditThreshold(String(item.reorderThreshold));
     setEditZone(item.warehouseZone);
-  };
-
-  const openWmsForSku = (targetSku: string) => {
-    setWmsSku(targetSku);
-    setShowWmsModal(true);
   };
 
   const handleSaveAdjustment = async (e: React.FormEvent) => {
@@ -160,17 +157,43 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
       await apiRequest(`/api/inventory/${editingItem.id}`, {
         method: 'PATCH',
         body: JSON.stringify({
+          sku: editSku.trim() || editingItem.sku,
+          name: editName.trim() || editingItem.name,
+          category: editCategory.trim() || editingItem.category,
+          hubCity: editHubCity || editingItem.hubCity,
+          unit: editUnit.trim() || editingItem.unit,
           quantityOnHand: Number(editOnHand),
           reservedQty: Number(editReserved),
           reorderThreshold: Number(editThreshold),
           warehouseZone: editZone.trim() || editingItem.warehouseZone,
         }),
       });
-      setFeedback(tr('Updated stock levels for {0}.', editingItem.sku));
+      setFeedback(tr('Updated warehouse SKU {0}.', editSku.trim().toUpperCase() || editingItem.sku));
       setEditingItem(null);
       onDataChanged();
     } catch (err) {
       setFeedback(err instanceof Error ? err.message : tr('Stock update failed.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDeleteSku = async () => {
+    if (!deletingItem) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/inventory/${deletingItem.id}`, {
+        method: 'DELETE',
+      });
+      if (viewingItem?.id === deletingItem.id) {
+        setViewingItem(null);
+      }
+      setFeedback(tr('Deleted warehouse SKU {0}.', deletingItem.sku));
+      setDeletingItem(null);
+      onDataChanged();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : tr('Failed to delete SKU.'));
     } finally {
       setBusy(false);
     }
@@ -207,40 +230,12 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
     }
   };
 
-  const handleTriggerWmsWebhook = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setBusy(true);
-    setFeedback(null);
-    try {
-      const res = await apiRequest<{ item: InventoryItem; lowStockTriggered: boolean }>(
-        '/api/webhooks/inventory/store-command',
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            sku: wmsSku,
-            delta: Number(wmsDelta),
-          }),
-        }
-      );
-      setShowWmsModal(false);
-      const lowSuffix = res.lowStockTriggered ? ` (${tr('LowStock alert triggered')})` : '';
-      setFeedback(
-        tr('WMS Store Command synced {0} -> {1} {2}{3}.', res.item.sku, res.item.quantityOnHand, tVal(res.item.unit), lowSuffix)
-      );
-      onDataChanged();
-    } catch (err) {
-      setFeedback(err instanceof Error ? err.message : tr('WMS sync failed.'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   return (
     <div className="space-y-5">
       <PageTabBar
         icon={Boxes}
         title={tr('Warehouse & Hub Inventory')}
-        subtitle={tr('Track corridor warehouse stock levels, reorder thresholds, and inbound WMS webhook syncs.')}
+        subtitle={tr('Track corridor warehouse stock levels, zone allocations, and reorder thresholds.')}
         tabs={[
           {
             id: 'all',
@@ -259,28 +254,87 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
         activeTab={activeTab}
         onChange={setActiveTab}
         actions={
-          <>
-            {canUpdate && (
-              <button
-                type="button"
-                onClick={() => setShowWmsModal(true)}
-                className={BANNER_GLASS_SECONDARY_BTN}
-              >
-                <Webhook className="h-3.5 w-3.5 text-sky-200" />
-                <span>{tr('WMS Webhook Sync')}</span>
-              </button>
-            )}
-            {canWrite && (
-              <button
-                type="button"
-                onClick={() => setShowAddSkuModal(true)}
-                className={BANNER_GLASS_PRIMARY_BTN}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span>{tr('Add Warehouse SKU')}</span>
-              </button>
-            )}
-          </>
+          canWrite ? (
+            <button
+              type="button"
+              onClick={() => setShowAddSkuModal(true)}
+              className={BANNER_GLASS_PRIMARY_BTN}
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>{tr('Add Warehouse SKU')}</span>
+            </button>
+          ) : undefined
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={{
+              fileNameBase: 'sahan-xamuul-inventory',
+              pdfTitle: 'Warehouse & Hub Inventory Ledger',
+              pdfSubtitle: activeTab === 'low_stock' ? 'Low Stock Escalation List' : 'All Corridor Warehouse SKUs',
+              headers: [
+                'SKU',
+                'Item Name',
+                'Category',
+                'Hub City',
+                'Warehouse Zone',
+                'Unit',
+                'On Hand',
+                'Reserved',
+                'Reorder At',
+              ],
+              rows: filtered.map((i) => [
+                i.sku,
+                i.name,
+                i.category,
+                i.hubCity,
+                i.warehouseZone,
+                i.unit,
+                i.quantityOnHand,
+                i.reservedQty,
+                i.reorderThreshold,
+              ]),
+            }}
+            importConfig={
+              canWrite || hasPermission(permissions, 'inventory', 'stock', 'import')
+                ? {
+                    entityLabel: tr('Warehouse Inventory SKUs'),
+                    templateFileName: 'sahan-inventory-skus-template.csv',
+                    templateHeaders: [
+                      'sku',
+                      'name',
+                      'category',
+                      'hubCity',
+                      'warehouseZone',
+                      'unit',
+                      'quantityOnHand',
+                      'reservedQty',
+                      'reorderThreshold',
+                    ],
+                    templateSampleRows: [
+                      [
+                        'MOG-SUGAR-50K',
+                        'Refined White Sugar 50kg',
+                        'Food Staples',
+                        'Muqdisho',
+                        'Port Shed B-04',
+                        'bags',
+                        450,
+                        80,
+                        100,
+                      ],
+                    ],
+                    onImportRows: async (records) => {
+                      const res = await apiRequest<{ imported: number; skipped: number }>(
+                        '/api/bulk-import/inventory',
+                        { method: 'POST', body: JSON.stringify({ rows: records }) }
+                      );
+                      onDataChanged();
+                      return res;
+                    },
+                  }
+                : undefined
+            }
+          />
         }
       />
 
@@ -313,7 +367,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
             {kpis.nominalCount}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-            {tr('{0} WMS webhook synced', kpis.wmsSyncedCount)}
+            {tr('{0} units available free', Math.max(0, kpis.totalUnitsOnHand - kpis.totalReserved).toLocaleString())}
           </p>
         </div>
         <div className="px-4 sm:px-5 py-3.5">
@@ -437,7 +491,16 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                 return (
                   <tr
                     key={item.id}
-                    className="hover:bg-slate-50/80 dark:hover:bg-slate-900/45 transition-colors group"
+                    tabIndex={0}
+                    onClick={() => setViewingItem(item)}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setViewingItem(item);
+                      }
+                    }}
+                    className="hover:bg-slate-50/80 dark:hover:bg-slate-900/45 focus-visible:outline-2 focus-visible:outline-[#0F4C81] transition-colors group cursor-pointer"
                   >
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-3 min-w-0">
@@ -446,14 +509,12 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <button
-                              type="button"
+                            <span
                               dir="ltr"
-                              onClick={() => setViewingItem(item)}
-                              className="font-mono font-semibold text-slate-900 dark:text-slate-100 hover:text-[#0F4C81] dark:hover:text-sky-400 transition-colors text-start cursor-pointer"
+                              className="font-mono font-semibold text-slate-900 dark:text-slate-100 group-hover:text-[#0F4C81] dark:group-hover:text-sky-400 transition-colors text-start"
                             >
                               {item.sku}
-                            </button>
+                            </span>
                             <span aria-hidden="true" className="text-slate-300 dark:text-slate-700">·</span>
                             <span className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
                               {tVal(item.category)}
@@ -468,7 +529,7 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                     <td className="px-4 py-3 whitespace-nowrap">
                       <p className="font-medium text-slate-900 dark:text-slate-100">{item.hubCity}</p>
                       <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        {item.warehouseZone} · {item.source === 'wms_webhook' ? tr('WMS Webhook') : tr('Manual Ledger')}
+                        {item.warehouseZone}
                       </p>
                     </td>
                     <td className="px-4 py-3 text-end whitespace-nowrap">
@@ -521,38 +582,34 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                         {new Date(item.lastSyncedAt).toLocaleDateString(locale)}
                       </p>
                     </td>
-                    <td className="px-4 py-3 text-end whitespace-nowrap">
+                    <td
+                      className="px-4 py-3 text-end whitespace-nowrap"
+                      onClick={(e) => e.stopPropagation()}
+                    >
                       <div className="inline-flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => setViewingItem(item)}
-                          title={tr('View SKU dossier & stock breakdown')}
-                          aria-label={tr('View details for {0}', item.sku)}
-                          className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/25 hover:border-[#0F4C81]/30 transition-all cursor-pointer shadow-2xs"
-                        >
-                          <Eye className="h-4 w-4" />
-                        </button>
                         {canUpdate && (
-                          <>
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(item)}
-                              title={tr('Adjust stock levels & zone')}
-                              aria-label={tr('Adjust stock for {0}', item.sku)}
-                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/25 hover:border-[#0F4C81]/30 transition-all cursor-pointer shadow-2xs"
-                            >
-                              <SlidersHorizontal className="h-4 w-4" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => openWmsForSku(item.sku)}
-                              title={tr('Sync via WMS webhook')}
-                              aria-label={tr('Sync {0} via WMS webhook', item.sku)}
-                              className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/30 hover:border-emerald-300 dark:hover:border-emerald-800 transition-all cursor-pointer shadow-2xs"
-                            >
-                              <Webhook className="h-4 w-4" />
-                            </button>
-                          </>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => openEditModal(item)}
+                            title={tr('Edit SKU & stock levels')}
+                            aria-label={tr('Edit {0}', item.sku)}
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:text-[#0F4C81] dark:hover:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/25 hover:border-[#0F4C81]/30 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                        {canDelete && (
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setDeletingItem(item)}
+                            title={tr('Delete SKU')}
+                            aria-label={tr('Delete {0}', item.sku)}
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300 dark:hover:border-rose-800 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
                         )}
                       </div>
                     </td>
@@ -704,105 +761,64 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
         </form>
       </FormModal>
 
-      {/* POPUP MODAL 2: INBOUND WMS STORE-COMMAND WEBHOOK */}
-      <FormModal
-        open={showWmsModal}
-        onClose={() => setShowWmsModal(false)}
-        title={tr('Inbound WMS Store-Command Webhook')}
-        subtitle={tr('HMAC Secret: {0}', webhookSecretConfigured ? tr('Configured') : tr('Bearer Fallback'))}
-        icon={<Webhook className="h-4 w-4" />}
-        size="md"
-      >
-        <form onSubmit={handleTriggerWmsWebhook} className="space-y-4">
-          <p className="text-xs text-slate-600 dark:text-slate-400 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-3">
-            {tr('Endpoint:')}{' '}
-            <span dir="ltr" className="font-mono text-slate-900 dark:text-slate-100 inline-block">
-              POST /api/webhooks/inventory/store-command
-            </span>
-            . {tr('Verified via')}{' '}
-            <span dir="ltr" className="font-mono inline-block">x-webhook-signature</span>{' '}
-            {tr('(HMAC-SHA256) or an authorized Bearer session.')}
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {tr('Target SKU')}
-              </label>
-              <select
-                dir="ltr"
-                value={wmsSku}
-                onChange={(e) => setWmsSku(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-xs"
-              >
-                {items.map((i) => (
-                  <option key={i.id} value={i.sku}>
-                    {i.sku} ({i.hubCity})
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {tr('Stock Delta (+/-)')}
-              </label>
-              <input
-                type="number"
-                required
-                dir="ltr"
-                value={wmsDelta}
-                onChange={(e) => setWmsDelta(e.target.value)}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-sm"
-              />
-            </div>
-          </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
-            <button
-              type="button"
-              onClick={() => setShowWmsModal(false)}
-              className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
-            >
-              {tr('Cancel')}
-            </button>
-            <button
-              type="submit"
-              disabled={busy || !canUpdate}
-              className="rounded-lg bg-[#0F4C81] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 cursor-pointer"
-            >
-              {busy ? tr('Syncing...') : tr('Send WMS Stock Adjustment')}
-            </button>
-          </div>
-        </form>
-      </FormModal>
-
-      {/* POPUP MODAL 3: ADJUST STOCK LEVELS */}
+      {/* POPUP MODAL 2: EDIT WAREHOUSE SKU */}
       <FormModal
         open={Boolean(editingItem)}
         onClose={() => setEditingItem(null)}
-        title={tr('Adjust Stock Levels')}
+        title={tr('Edit Warehouse SKU')}
         subtitle={
           editingItem
             ? `${editingItem.sku} · ${editingItem.name} (${editingItem.hubCity})`
             : undefined
         }
-        icon={<SlidersHorizontal className="h-4 w-4" />}
-        size="sm"
+        icon={<Pencil className="h-4 w-4" />}
+        size="md"
       >
         <form onSubmit={handleSaveAdjustment} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                {tr('On-Hand Quantity ({0})', tVal(editingItem?.unit || ''))}
+                {tr('SKU Code')}
               </label>
               <input
-                type="number"
-                min={0}
+                type="text"
                 required
                 dir="ltr"
-                value={editOnHand}
-                onChange={(e) => setEditOnHand(e.target.value)}
+                value={editSku}
+                onChange={(e) => setEditSku(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-sm"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Hub City')}
+              </label>
+              <select
+                value={editHubCity}
+                onChange={(e) => setEditHubCity(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              >
+                {operatingHubs.map((h) => (
+                  <option key={h.id} value={h.name}>
+                    {h.name} ({h.region})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              {tr('Commodity Name')}
+            </label>
+            <input
+              type="text"
+              required
+              value={editName}
+              onChange={(e) => setEditName(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 {tr('Warehouse Zone')}
@@ -816,8 +832,48 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Category')}
+              </label>
+              <input
+                type="text"
+                required
+                value={editCategory}
+                onChange={(e) => setEditCategory(e.target.value)}
+                placeholder={tr('Food Staples')}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('Unit')}
+              </label>
+              <input
+                type="text"
+                required
+                value={editUnit}
+                onChange={(e) => setEditUnit(e.target.value)}
+                placeholder={tr('pallets')}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
+              />
+            </div>
           </div>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+                {tr('On-Hand Quantity ({0})', tVal(editUnit || editingItem?.unit || ''))}
+              </label>
+              <input
+                type="number"
+                min={0}
+                required
+                dir="ltr"
+                value={editOnHand}
+                onChange={(e) => setEditOnHand(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 font-mono text-sm"
+              />
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 {tr('Reserved Qty')}
@@ -861,10 +917,70 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-4 py-2 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 cursor-pointer"
             >
               <Save className="h-3.5 w-3.5" />
-              <span>{busy ? tr('Saving...') : tr('Save Stock Levels')}</span>
+              <span>{busy ? tr('Saving...') : tr('Save Changes')}</span>
             </button>
           </div>
         </form>
+      </FormModal>
+
+      {/* POPUP MODAL 3: DELETE WAREHOUSE SKU */}
+      <FormModal
+        open={Boolean(deletingItem)}
+        onClose={() => setDeletingItem(null)}
+        title={tr('Delete Warehouse SKU')}
+        subtitle={
+          deletingItem
+            ? `${deletingItem.sku} · ${deletingItem.name} (${deletingItem.hubCity})`
+            : undefined
+        }
+        icon={<Trash2 className="h-4 w-4 text-rose-600 dark:text-rose-400" />}
+        size="sm"
+      >
+        {deletingItem && (
+          <div className="space-y-4">
+            <div className="rounded-xl border border-rose-200/90 dark:border-rose-900/70 bg-rose-50/70 dark:bg-rose-950/30 p-3.5 text-xs text-rose-900 dark:text-rose-200 leading-relaxed">
+              {tr('Are you sure you want to delete this warehouse SKU from the inventory ledger? This action cannot be undone.')}
+            </div>
+            <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-950/40 px-3.5 py-2.5 text-xs space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">{tr('SKU Code')}</span>
+                <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                  {deletingItem.sku}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">{tr('Hub & Zone')}</span>
+                <span className="font-medium text-slate-800 dark:text-slate-200">
+                  {deletingItem.hubCity} · {deletingItem.warehouseZone}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-slate-500 dark:text-slate-400">{tr('On Hand')}</span>
+                <span dir="ltr" className="font-mono tabular-nums font-medium text-slate-800 dark:text-slate-200">
+                  {deletingItem.quantityOnHand.toLocaleString()} {tVal(deletingItem.unit)}
+                </span>
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => setDeletingItem(null)}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                {tr('Cancel')}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleDeleteSku()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50 cursor-pointer"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{busy ? tr('Deleting...') : tr('Delete SKU')}</span>
+              </button>
+            </div>
+          </div>
+        )}
       </FormModal>
 
       {/* POPUP MODAL 4: WAREHOUSE SKU DOSSIER VIEW */}
@@ -1058,24 +1174,13 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
 
                   <div className="space-y-3">
                     <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {tr('02. Ledger & Sync Telemetry')}
+                      {tr('02. Ledger Telemetry')}
                     </h4>
                     <dl className="space-y-2.5">
                       <div className="flex items-start justify-between gap-3">
                         <dt className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 shrink-0">
-                          <Webhook className="h-3.5 w-3.5" />
-                          <span>{tr('Sync Source')}</span>
-                        </dt>
-                        <dd className="font-medium text-slate-900 dark:text-slate-100 text-end">
-                          {liveViewingItem.source === 'wms_webhook'
-                            ? tr('WMS Store-Command Webhook')
-                            : tr('Manual Warehouse Ledger')}
-                        </dd>
-                      </div>
-                      <div className="flex items-start justify-between gap-3">
-                        <dt className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 shrink-0">
                           <Clock className="h-3.5 w-3.5" />
-                          <span>{tr('Last Synced')}</span>
+                          <span>{tr('Last Updated')}</span>
                         </dt>
                         <dd dir="ltr" className="font-mono tabular-nums text-slate-900 dark:text-slate-100 text-end">
                           {new Date(liveViewingItem.lastSyncedAt).toLocaleString(locale)}
@@ -1099,32 +1204,32 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
               <div className="px-5 sm:px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-950/50 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div className="flex flex-wrap items-center gap-2">
                   {canUpdate && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const target = liveViewingItem;
-                          setViewingItem(null);
-                          openEditModal(target);
-                        }}
-                        className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] hover:bg-[#0C3D68] px-3.5 text-xs font-semibold text-white transition-colors cursor-pointer"
-                      >
-                        <SlidersHorizontal className="h-3.5 w-3.5" />
-                        <span>{tr('Adjust Stock Levels')}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const targetSku = liveViewingItem.sku;
-                          setViewingItem(null);
-                          openWmsForSku(targetSku);
-                        }}
-                        className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-                      >
-                        <Webhook className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
-                        <span>{tr('WMS Sync')}</span>
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = liveViewingItem;
+                        setViewingItem(null);
+                        openEditModal(target);
+                      }}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] hover:bg-[#0C3D68] px-3.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span>{tr('Edit SKU')}</span>
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const target = liveViewingItem;
+                        setViewingItem(null);
+                        setDeletingItem(target);
+                      }}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-rose-200 dark:border-rose-900 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{tr('Delete SKU')}</span>
+                    </button>
                   )}
                 </div>
 

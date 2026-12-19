@@ -687,6 +687,8 @@ export const AR_PHRASES: Record<string, string> = {
   'WMS Store Command synced {0} -> {1} {2}{3}.': 'تمت مزامنة أمر المستودع WMS: {0} ← {1} {2}{3}.',
   'WMS sync failed.': 'فشلت مزامنة نظام المستودع WMS.',
   'Warehouse & Hub Inventory': 'المستودعات ومخزون المراكز',
+  'Track corridor warehouse stock levels, zone allocations, and reorder thresholds.':
+    'متابعة مستويات مخزون المستودعات، وتوزيع المناطق، وحدود إعادة الطلب.',
   'Track corridor warehouse stock levels, reorder thresholds, and inbound WMS webhook syncs.':
     'متابعة مستويات مخزون المراكز، وحدود إعادة الطلب، ومزامنة Webhook الواردة من المستودع.',
   'All Warehouse Stock': 'كامل مخزون المستودعات',
@@ -698,7 +700,10 @@ export const AR_PHRASES: Record<string, string> = {
   'Total Units On Hand': 'إجمالي الوحدات المتوفرة',
   '{0} reserved in sheds': '{0} محجوز في العنابر',
   'Healthy Stock': 'مخزون سليم',
+  '{0} units available free': '{0} وحدة متاحة حالياً',
   '{0} WMS webhook synced': '{0} تمت مزامنته عبر WMS',
+  '02. Ledger Telemetry': '02. بيانات السجل',
+  'Last Updated': 'آخر تحديث',
   'Below reorder threshold': 'دون حد إعادة الطلب',
   'All SKUs above threshold': 'جميع الأصناف فوق الحد الأدنى',
   '{0} of {1} SKU(s)': '{0} من أصل {1} صنف',
@@ -723,6 +728,16 @@ export const AR_PHRASES: Record<string, string> = {
   'Nominal': 'مستقر',
   'View SKU dossier & stock breakdown': 'عرض ملف الصنف وتفصيل المخزون',
   'View details for {0}': 'عرض تفاصيل {0}',
+  'Edit SKU & stock levels': 'تعديل الصنف ومستويات المخزون',
+  'Edit SKU': 'تعديل الصنف',
+  'Edit Warehouse SKU': 'تعديل صنف المستودع',
+  'Delete SKU': 'حذف الصنف',
+  'Delete Warehouse SKU': 'حذف صنف المستودع',
+  'Updated warehouse SKU {0}.': 'تم تحديث صنف المستودع {0}.',
+  'Deleted warehouse SKU {0}.': 'تم حذف صنف المستودع {0}.',
+  'Failed to delete SKU.': 'فشل حذف الصنف SKU.',
+  'Are you sure you want to delete this warehouse SKU from the inventory ledger? This action cannot be undone.':
+    'هل أنت متأكد أنك تريد حذف هذا الصنف من سجل المستودع؟ لا يمكن التراجع عن هذا الإجراء.',
   'Adjust stock levels & zone': 'تعديل مستويات المخزون والمنطقة',
   'Adjust stock for {0}': 'تعديل مخزون {0}',
   'Sync via WMS webhook': 'مزامنة عبر Webhook للمستودع',
@@ -1512,4 +1527,102 @@ export const AR_PHRASES: Record<string, string> = {
     'هل أنت متأكد من إزالة المركبة "{0}" ({1}) من سجل الشاحنات والمقطورات؟ ستبقى سجلات الشحنات السابقة محفوظة.',
   'This vehicle is currently On-Trip and cannot be deleted until its active shipment is delivered.':
     'هذه المركبة في رحلة حالياً ولا يمكن حذفها حتى يتم تسليم الشحنة النشطة.',
+  // Toolbar Export Dropdown & Bulk Import
+  'Export': 'تصدير',
+  'Download PDF': 'تنزيل PDF',
+  'Download CSV': 'تنزيل CSV',
+  'Bulk Import': 'استيراد جماعي',
+  'Bulk Import — {0}': 'استيراد جماعي — {0}',
+  'Download the CSV template, fill in your rows, and upload to batch import.':
+    'قم بتنزيل قالب CSV، ثم املأ الصفوف، وارفعه للاستيراد الدفعي.',
+  '1. Download CSV Template': '1. تنزيل قالب CSV',
+  'Keep the header column names unchanged when adding records in Excel or Google Sheets.':
+    'حافظ على أسماء أعمدة الرأس كما هي عند إضافة السجلات في Excel أو جداول Google.',
+  'Download Template (.csv)': 'تنزيل القالب (.csv)',
+  '2. Upload Filled CSV File': '2. رفع ملف CSV المعبأ',
+  'Click to select a .csv file': 'انقر لاختيار ملف .csv',
+  '{0} valid data row(s) ready to import.': '{0} صف بيانات صالح جاهز للاستيراد.',
+  'UTF-8 CSV files up to 500 records per batch': 'ملفات CSV بترميز UTF-8 حتى 500 سجل لكل دفعة',
+  'Clear file': 'إزالة الملف',
+  'The selected CSV file has no data rows. Download the template and add at least one row.':
+    'ملف CSV المحدد لا يحتوي على صفوف بيانات. قم بتنزيل القالب وأضف صفاً واحداً على الأقل.',
+  'Maximum 500 rows per batch; only the first 500 rows are queued.':
+    'الحد الأقصى 500 صف لكل دفعة؛ تم تجهيز أول 500 صف فقط.',
+  'Unable to read the uploaded CSV file.': 'تعذرت قراءة ملف CSV المرفوع.',
+  'Imported {0} record(s) into {1}.': 'تم استيراد {0} سجل(ات) إلى {1}.',
+  '{0} skipped': 'تم تخطي {0}',
+  'Bulk import failed.': 'فشل الاستيراد الجماعي.',
+  'Preview ({0} total row(s))': 'معاينة (إجمالي {0} صف)',
+  'Importing...': 'جارٍ الاستيراد...',
+  'Import {0} Record(s)': 'استيراد {0} سجل',
+  'Corridor Shipments': 'شحنات الممرات',
+  'Warehouse Inventory SKUs': 'أصناف مخزون المستودعات',
+  'Operating Cities & Hubs': 'المدن والمراكز العاملة',
+  // Professional Export Template & Institution Header/Footer
+  'Preview Template': 'معاينة القالب',
+  'Header, table & footer layout': 'تنسيق الرأس والجدول والتذييل',
+  'Official A4 report (.pdf)': 'تقرير رسمي A4 (.pdf)',
+  'Spreadsheet export (.csv)': 'تصدير جدول بيانات (.csv)',
+  'Document Export Preview': 'معاينة تصدير المستند',
+  '{0} · {1} record(s)': '{0} · {1} سجل(ات)',
+  'Institution Document Header': 'رأس مستند المؤسسة',
+  'Institution Document Footer': 'تذييل مستند المؤسسة',
+  'Records: {0}': 'السجلات: {0}',
+  'Total Records: {0}': 'إجمالي السجلات: {0}',
+  'Somalia Freight Network': 'شبكة الشحن الصومالية',
+  'No records available for export.': 'لا توجد سجلات متاحة للتصدير.',
+  'Showing first {0} of {1} rows in preview; downloaded PDF/CSV includes all rows.':
+    'يتم عرض أول {0} من أصل {1} صف في المعاينة؛ يتضمن ملف PDF/CSV جميع الصفوف.',
+  'Page 1 of 1': 'صفحة 1 من 1',
+  'Using uploaded institution header/footer from Settings.':
+    'يتم استخدام رأس/تذييل المؤسسة المرفوع من الإعدادات.',
+  'Upload a custom institution header or footer in Settings > Company & Workflow.':
+    'ارفع رأساً أو تذييلاً مخصصاً للمؤسسة من الإعدادات > الشركة وسير العمل.',
+  'Configure organization identity, document header & footer, appearance, corridor workflow rules, and encrypted backups.':
+    'تهيئة هوية المؤسسة ورأس وتذييل المستندات والمظهر وقواعد سير العمل والنسخ الاحتياطية المشفرة.',
+  'Document Export Header & Footer': 'رأس وتذييل تصدير المستندات',
+  'Upload your institution letterhead header and footer images. Every PDF report and document preview exported across all pages will automatically apply this template.':
+    'ارفع صورتي رأس وتذييل الورق الرسمي لمؤسستك. ستطبق جميع تقارير PDF ومعاينات المستندات المصدرة عبر كل الصفحات هذا القالب تلقائياً.',
+  'Test Export Template (.pdf)': 'تجربة قالب التصدير (.pdf)',
+  'Institution Header Image': 'صورة رأس المؤسسة (Header)',
+  'Displayed at the top of every exported PDF page.': 'تظهر في أعلى كل صفحة PDF مصدرة.',
+  'No custom header uploaded': 'لم يتم رفع رأس مخصص',
+  'PNG, JPG, WebP or SVG · Recommended 1600×260 px': 'PNG أو JPG أو WebP أو SVG · الموصى به 1600×260 بكسل',
+  'Uploading...': 'جارٍ الرفع...',
+  'Replace Header': 'استبدال الرأس',
+  'Upload Header': 'رفع الرأس',
+  'Institution Footer Image': 'صورة تذييل المؤسسة (Footer)',
+  'Displayed at the bottom of every exported PDF page.': 'تظهر في أسفل كل صفحة PDF مصدرة.',
+  'No custom footer uploaded': 'لم يتم رفع تذييل مخصص',
+  'PNG, JPG, WebP or SVG · Recommended 1600×180 px': 'PNG أو JPG أو WebP أو SVG · الموصى به 1600×180 بكسل',
+  'Replace Footer': 'استبدال التذييل',
+  'Upload Footer': 'رفع التذييل',
+  'Live Document Export Preview': 'معاينة مباشرة لقالب التصدير',
+  'Custom Institution Letterhead Active': 'الترويسة المخصصة للمؤسسة مفعّلة',
+  'Default Corporate Letterhead': 'الترويسة الافتراضية للشركة',
+  'Active Shipments & Corridor Report': 'تقرير الشحنات النشطة والممرات',
+  'Code': 'الرمز',
+  'Amount': 'المبلغ',
+  'Image file is too large. Please choose an image under 8 MB.':
+    'حجم ملف الصورة كبير جداً. يرجى اختيار صورة أقل من 8 ميغابايت.',
+  'Document export header uploaded and applied to all reports.':
+    'تم رفع رأس تصدير المستندات وتطبيقه على جميع التقارير.',
+  'Document export footer uploaded and applied to all reports.':
+    'تم رفع تذييل تصدير المستندات وتطبيقه على جميع التقارير.',
+  'Unable to upload image.': 'تعذر رفع الصورة.',
+  'Custom document header removed. Default corporate letterhead restored.':
+    'تمت إزالة الرأس المخصص للمستند واستعادة الترويسة الافتراضية.',
+  'Custom document footer removed.': 'تمت إزالة التذييل المخصص للمستند.',
+  'Unable to remove image.': 'تعذرت إزالة الصورة.',
+  // Zero-IAM Client Cloud Database Sync
+  'Connect Cloud Database (Google)': 'ربط قاعدة البيانات السحابية (Google)',
+  'Cloud Database Linked': 'قاعدة البيانات السحابية مرتبطة',
+  'Cloud Database Restored': 'تمت استعادة قاعدة البيانات السحابية',
+  'Restore from Cloud': 'استعادة من السحابة',
+  'Synced all workspace collections to Cloud Firestore ({0}).':
+    'تمت مزامنة جميع مجموعات مساحة العمل مع Cloud Firestore ({0}).',
+  'Connected Google account to Cloud Firestore database.':
+    'تم ربط حساب Google بقاعدة بيانات Cloud Firestore.',
+  'Restored latest workspace state from Cloud Firestore.':
+    'تمت استعادة أحدث حالة لمساحة العمل من Cloud Firestore.',
 };

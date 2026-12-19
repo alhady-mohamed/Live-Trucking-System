@@ -56,6 +56,7 @@ import {
 import { FormModal } from './FormModal.tsx';
 import { BANNER_GLASS_PRIMARY_BTN, FilterTabGroup, PageTabBar } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch, ToolbarSelect } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface SystemManagementConsoleProps {
@@ -772,6 +773,121 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
               </button>
             )}
           </>
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={
+              activeTab === 'users'
+                ? {
+                    fileNameBase: 'sahan-xamuul-users',
+                    pdfTitle: 'System Users Directory',
+                    headers: ['Full Name', 'Username', 'Email', 'Phone', 'Role', 'Terminal', 'Region', 'Status'],
+                    rows: filteredUsers.map((u) => [
+                      u.fullName,
+                      `@${u.username}`,
+                      u.email,
+                      u.phone || '-',
+                      u.roleName,
+                      u.terminal || '-',
+                      u.region || '-',
+                      u.status,
+                    ]),
+                  }
+                : activeTab === 'roles'
+                ? {
+                    fileNameBase: 'sahan-xamuul-roles',
+                    pdfTitle: 'RBAC Roles & Permission Presets',
+                    headers: ['Role Name', 'Type', 'Description', 'Updated At'],
+                    rows: filteredRoles.map((r) => [
+                      r.name,
+                      r.locked ? 'System Locked' : 'Custom',
+                      r.description,
+                      new Date(r.updatedAt).toLocaleString(locale),
+                    ]),
+                  }
+                : activeTab === 'history'
+                ? {
+                    fileNameBase: 'sahan-xamuul-history',
+                    pdfTitle: 'Operational History Actions',
+                    headers: ['Timestamp', 'Module', 'Action', 'Entity Code', 'Actor', 'Role', 'Summary'],
+                    rows: filteredHistory.map((h) => [
+                      new Date(h.timestamp).toLocaleString(locale),
+                      h.module,
+                      h.action,
+                      h.entityCode || '-',
+                      h.actorName,
+                      h.actorRole,
+                      h.summary,
+                    ]),
+                  }
+                : {
+                    fileNameBase: 'sahan-xamuul-security-audit',
+                    pdfTitle: 'Security Audit Trail',
+                    disabled: !canAuditExport,
+                    headers: ['Timestamp', 'Action Type', 'Status', 'Actor', 'Role', 'Resource', 'Summary', 'IP Address'],
+                    rows: filteredAudits.map((a) => [
+                      a.timestamp,
+                      a.actionType,
+                      a.status,
+                      a.actorName,
+                      a.actorRole,
+                      a.resource,
+                      a.summary,
+                      a.ipAddress,
+                    ]),
+                    onAfterExport: (format) => {
+                      void apiRequest('/api/management/audit/export-event', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          resource: `security-audit/${format}`,
+                          rowCount: filteredAudits.length,
+                        }),
+                      })
+                        .then(() => onDataChanged())
+                        .catch(() => {});
+                    },
+                  }
+            }
+            importConfig={
+              activeTab === 'users' &&
+              (canUsersWrite || hasPermission(permissions, 'management', 'users', 'import'))
+                ? {
+                    entityLabel: tr('System Users'),
+                    templateFileName: 'sahan-system-users-template.csv',
+                    templateHeaders: [
+                      'fullName',
+                      'username',
+                      'email',
+                      'phone',
+                      'roleName',
+                      'terminal',
+                      'region',
+                      'tempPassword',
+                    ],
+                    templateSampleRows: [
+                      [
+                        'Axmed Nuur Xasan',
+                        'axmed.dispatcher',
+                        'axmed.nuur@sahanxamuul.so',
+                        '+252 63 400 2211',
+                        'Lead Dispatcher',
+                        'Hargeysa Hub',
+                        'Maroodi Jeex',
+                        'Sahan2026!',
+                      ],
+                    ],
+                    onImportRows: async (records) => {
+                      const res = await apiRequest<{ imported: number; skipped: number }>(
+                        '/api/bulk-import/users',
+                        { method: 'POST', body: JSON.stringify({ rows: records }) }
+                      );
+                      onDataChanged();
+                      return res;
+                    },
+                  }
+                : undefined
+            }
+          />
         }
       />
 

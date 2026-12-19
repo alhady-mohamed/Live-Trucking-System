@@ -36,6 +36,7 @@ import {
 import { FormModal } from './FormModal.tsx';
 import { BANNER_GLASS_PRIMARY_BTN, FilterTabGroup, PageTabBar } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface FleetVehiclesPortalProps {
@@ -395,6 +396,155 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
               <span>{tr('Register Truck / Trailer')}</span>
             </button>
           ) : undefined
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={
+              activeTab === 'registry'
+                ? {
+                    fileNameBase: 'sahan-xamuul-fleet-vehicles',
+                    pdfTitle: 'Trucks & Trailers Fleet Registry',
+                    companyName: settings.companyName,
+                    headers: [
+                      'Plate Number',
+                      'Trailer ID',
+                      'Vehicle Class',
+                      'Capacity (kg)',
+                      'Driver Name',
+                      'Driver Phone',
+                      'Carrier',
+                      'Home Hub',
+                      'Current Hub',
+                      'Availability',
+                    ],
+                    rows: filteredVehicles.map((v) => [
+                      v.plateNumber,
+                      v.trailerNumber || '-',
+                      v.vehicleType,
+                      v.capacityKg,
+                      v.driverName,
+                      v.driverPhone,
+                      v.carrierName,
+                      v.homeHub,
+                      v.currentHub,
+                      v.availability,
+                    ]),
+                  }
+                : {
+                    fileNameBase: 'sahan-xamuul-load-board',
+                    pdfTitle: 'Published Carrier Load Board',
+                    companyName: settings.companyName,
+                    headers: [
+                      'Request Code',
+                      'Shipper',
+                      'Origin',
+                      'Destination',
+                      'Cargo Title',
+                      'Weight (kg)',
+                      'Vehicle Class',
+                      'Target Rate (USD)',
+                      'Pickup Date',
+                      'Status',
+                      'Bids',
+                    ],
+                    rows: filteredBoardLoads.map((lr) => [
+                      lr.requestCode,
+                      lr.customerName,
+                      lr.originCity,
+                      lr.destinationCity,
+                      lr.cargoTitle,
+                      lr.weightKg,
+                      lr.requiredVehicleType,
+                      lr.offeredRateUsd,
+                      lr.pickupDate,
+                      lr.status,
+                      lr.applications.length,
+                    ]),
+                  }
+            }
+            importConfig={
+              activeTab === 'registry'
+                ? canAddVehicle || hasPermission(permissions, 'fleet', 'registry', 'import')
+                  ? {
+                      entityLabel: tr('Trucks & Trailers Registry'),
+                      templateFileName: 'sahan-fleet-vehicles-template.csv',
+                      templateHeaders: [
+                        'plateNumber',
+                        'trailerNumber',
+                        'vehicleType',
+                        'capacityKg',
+                        'driverName',
+                        'driverPhone',
+                        'carrierName',
+                        'homeHub',
+                        'availability',
+                      ],
+                      templateSampleRows: [
+                        [
+                          'SL-9410-C',
+                          'TRL-308',
+                          'Xamuul Weyn 20T',
+                          20000,
+                          'Maxamed Cabdi Nuur',
+                          '+252 63 412 8890',
+                          'Sahan Express Fleet',
+                          'Muqdisho',
+                          'Available',
+                        ],
+                      ],
+                      onImportRows: async (records) => {
+                        const res = await apiRequest<{ imported: number; skipped: number }>(
+                          '/api/bulk-import/vehicles',
+                          { method: 'POST', body: JSON.stringify({ rows: records }) }
+                        );
+                        onDataChanged();
+                        return res;
+                      },
+                    }
+                  : undefined
+                : hasPermission(permissions, 'fleet', 'load_board', 'import') ||
+                  hasPermission(permissions, 'customers', 'submissions', 'write')
+                ? {
+                    entityLabel: tr('Published Load Board'),
+                    templateFileName: 'sahan-load-board-template.csv',
+                    templateHeaders: [
+                      'customerName',
+                      'originCity',
+                      'destinationCity',
+                      'cargoTitle',
+                      'weightKg',
+                      'packageCount',
+                      'requiredVehicleType',
+                      'priority',
+                      'offeredRateUsd',
+                      'pickupDate',
+                    ],
+                    templateSampleRows: [
+                      [
+                        'Geeddi Trading Co.',
+                        'Boosaaso',
+                        'Garoowe',
+                        'Construction Steel & Cement',
+                        22000,
+                        400,
+                        'Xamuul Weyn 20T',
+                        'Standard',
+                        1850,
+                        new Date(Date.now() + 86400 * 1000).toISOString().slice(0, 10),
+                      ],
+                    ],
+                    onImportRows: async (records) => {
+                      const res = await apiRequest<{ imported: number; skipped: number }>(
+                        '/api/bulk-import/load_requests',
+                        { method: 'POST', body: JSON.stringify({ rows: records }) }
+                      );
+                      onDataChanged();
+                      return res;
+                    },
+                  }
+                : undefined
+            }
+          />
         }
       />
 

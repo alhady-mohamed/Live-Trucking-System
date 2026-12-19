@@ -363,6 +363,8 @@ export interface SystemSettings {
   autoDispatchShipmentOnAccept: boolean;
   autoDailyBackups: boolean;
   operatingHubs?: SomaliHub[];
+  exportHeaderImage?: string;
+  exportFooterImage?: string;
   updatedAt: string;
 }
 

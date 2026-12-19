@@ -40,6 +40,7 @@ import {
   type PageTabItem,
 } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface DriverEpodPortalProps {
@@ -363,6 +364,61 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
               </button>
             )}
           </>
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={
+              activeTab === 'capture'
+                ? {
+                    fileNameBase: 'sahan-xamuul-pending-epod',
+                    pdfTitle: 'Active Deliveries Awaiting ePOD',
+                    companyName,
+                    headers: [
+                      'Tracking Code',
+                      'Origin',
+                      'Destination',
+                      'Cargo',
+                      'Shipper',
+                      'Vehicle Plate',
+                      'Driver',
+                      'Status',
+                    ],
+                    rows: filteredOpenShipments.map((s) => [
+                      s.trackingCode,
+                      s.originCity,
+                      s.destinationCity,
+                      s.cargoTitle,
+                      s.customerName,
+                      s.vehiclePlate,
+                      s.driverName,
+                      s.status,
+                    ]),
+                  }
+                : {
+                    fileNameBase: 'sahan-xamuul-verified-epods',
+                    pdfTitle: 'Verified Electronic Proof of Delivery Receipts',
+                    companyName,
+                    headers: [
+                      'Receipt ID',
+                      'Tracking Code',
+                      'Recipient Name',
+                      'Recipient Role',
+                      'Submitted By',
+                      'Submitted At',
+                      'Verified',
+                    ],
+                    rows: filteredEpods.map((ep) => [
+                      ep.id,
+                      ep.trackingCode,
+                      ep.recipientName,
+                      ep.recipientTitle,
+                      ep.submittedBy,
+                      new Date(ep.submittedAt).toLocaleString(locale),
+                      ep.verified ? 'Verified' : 'Pending',
+                    ]),
+                  }
+            }
+          />
         }
       />
 

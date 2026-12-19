@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
-import { cert, getApp, getApps, initializeApp, type Credential } from 'firebase-admin/app';
+import { cert, getApp, getApps, initializeApp, type App, type Credential } from 'firebase-admin/app';
+import { getAuth } from 'firebase-admin/auth';
 import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import type {
   AlertNotification,
@@ -199,17 +200,41 @@ function loadFirebaseConfig(): { projectId: string; databaseId: string; configur
   return cachedConfig;
 }
 
-function getAdminFirestore(): Firestore | null {
-  if (cachedFirestore) return cachedFirestore;
+function ensureAdminApp(): App | null {
   const cfg = loadFirebaseConfig();
   if (!cfg.configured) return null;
 
   const credential = resolveAdminCredential(cfg.projectId);
-  const app = getApps().length
+  return getApps().length
     ? getApp()
     : initializeApp(
         credential ? { credential, projectId: cfg.projectId } : { projectId: cfg.projectId }
       );
+}
+
+export async function verifyFirebaseAdminIdToken(
+  idToken: string
+): Promise<{ uid: string; email: string; emailVerified: boolean } | null> {
+  try {
+    const app = ensureAdminApp();
+    if (!app || !idToken.trim()) return null;
+    const decoded = await getAuth(app).verifyIdToken(idToken.trim());
+    return {
+      uid: decoded.uid,
+      email: (decoded.email || '').toLowerCase(),
+      emailVerified: Boolean(decoded.email_verified),
+    };
+  } catch {
+    return null;
+  }
+}
+
+function getAdminFirestore(): Firestore | null {
+  if (cachedFirestore) return cachedFirestore;
+  const cfg = loadFirebaseConfig();
+  const app = ensureAdminApp();
+  if (!cfg.configured || !app) return null;
+
   const db =
     cfg.databaseId && cfg.databaseId !== '(default)'
       ? getFirestore(app, cfg.databaseId)
@@ -650,6 +675,16 @@ function buildCollectionsPayload(
           autoDispatchShipmentOnAccept: db.settings.autoDispatchShipmentOnAccept,
           autoDailyBackups: db.settings.autoDailyBackups,
           operatingHubs: Array.isArray(db.settings.operatingHubs) ? db.settings.operatingHubs : [],
+          exportHeaderImage:
+            typeof db.settings.exportHeaderImage === 'string' &&
+            db.settings.exportHeaderImage.length <= 450_000
+              ? db.settings.exportHeaderImage
+              : null,
+          exportFooterImage:
+            typeof db.settings.exportFooterImage === 'string' &&
+            db.settings.exportFooterImage.length <= 450_000
+              ? db.settings.exportFooterImage
+              : null,
           updatedAt: db.settings.updatedAt,
         },
       },
@@ -779,7 +814,8 @@ export async function getFirestoreCloudStatus(
 }
 
 export async function syncUserCredentialsFromFirestore(
-  db: LogisticsDatabase
+  db: LogisticsDatabase,
+  options?: { skipRemoteProfileOverride?: boolean }
 ): Promise<{ updated: boolean; resetUsernames: string[] }> {
   const firestore = getAdminFirestore();
   if (!firestore) {
@@ -834,7 +870,7 @@ export async function syncUserCredentialsFromFirestore(
       }
 
       // 2) If admin edited username, email, status, or pasted a scrypt hash directly in Firebase Console
-      if (remoteIsNewer) {
+      if (!options?.skipRemoteProfileOverride && remoteIsNewer) {
         if (typeof data.username === 'string') {
           const cleanUsername = data.username.trim().replace(/^@/, '').toLowerCase();
           if (
@@ -908,8 +944,8 @@ export async function syncDatabaseToFirestore(
       };
     }
 
-    // Reconcile any pending Console password resets or credential edits before mirroring users out
-    await syncUserCredentialsFromFirestore(db);
+    // Reconcile any pending Console one-time passwordReset without overwriting local edits just saved
+    await syncUserCredentialsFromFirestore(db, { skipRemoteProfileOverride: true });
 
     const payloadByCollection = buildCollectionsPayload(db);
     const operations: Array<
@@ -1442,6 +1478,14 @@ export async function hydrateDatabaseFromFirestore(
                 }))
                 .filter((h) => h.name.trim().length > 0)
             : db.settings.operatingHubs,
+        exportHeaderImage:
+          typeof d.exportHeaderImage === 'string' && d.exportHeaderImage.startsWith('data:image/')
+            ? d.exportHeaderImage
+            : db.settings.exportHeaderImage,
+        exportFooterImage:
+          typeof d.exportFooterImage === 'string' && d.exportFooterImage.startsWith('data:image/')
+            ? d.exportFooterImage
+            : db.settings.exportFooterImage,
         updatedAt: typeof d.updatedAt === 'string' ? d.updatedAt : db.settings.updatedAt,
       };
     }
@@ -1525,13 +1569,224 @@ export function scheduleFirestoreSync(db: LogisticsDatabase): void {
   if (debounceTimer) {
     clearTimeout(debounceTimer);
   }
-  debounceTimer = setTimeout(() => {
-    debounceTimer = null;
-    const targetDb = pendingDbForSync;
-    pendingDbForSync = null;
-    if (!targetDb) return;
-    void syncDatabaseToFirestore(targetDb, { force: false }).catch(() => {
-      // Background mirror error is captured in syncState and surfaced via /api/cloud/status
+    debounceTimer = setTimeout(() => {
+      debounceTimer = null;
+      const targetDb = pendingDbForSync;
+      pendingDbForSync = null;
+      if (!targetDb) return;
+      void syncDatabaseToFirestore(targetDb, { force: false }).catch(() => {
+        // Background mirror error is captured in syncState and surfaced via /api/cloud/status
+      });
+    }, 400);
+}
+
+export function buildWorkspaceSnapshotForClient(db: LogisticsDatabase): Record<string, unknown> {
+  return {
+    meta: {
+      version: db.meta.version,
+      bootstrapped: Boolean(db.meta.bootstrapped),
+      lastUpdatedAt: db.meta.lastUpdatedAt,
+      processedMutationIds: Array.isArray(db.meta.processedMutationIds)
+        ? db.meta.processedMutationIds.slice(-100)
+        : [],
+    },
+    settings: {
+      ...db.settings,
+      operatingHubs: Array.isArray(db.settings.operatingHubs) ? db.settings.operatingHubs : [],
+      exportHeaderImage:
+        typeof db.settings.exportHeaderImage === 'string' &&
+        db.settings.exportHeaderImage.length <= 450_000
+          ? db.settings.exportHeaderImage
+          : undefined,
+      exportFooterImage:
+        typeof db.settings.exportFooterImage === 'string' &&
+        db.settings.exportFooterImage.length <= 450_000
+          ? db.settings.exportFooterImage
+          : undefined,
+    },
+    users: db.users.map((u) => ({
+      ...u,
+      avatarUrl:
+        typeof u.avatarUrl === 'string' && u.avatarUrl.length <= 40_000
+          ? u.avatarUrl
+          : undefined,
+    })),
+    roles: db.roles,
+    shipments: db.shipments.map((s) => ({
+      ...s,
+      milestones: Array.isArray(s.milestones) ? s.milestones.slice(-20) : [],
+      telemetryHistory: Array.isArray(s.telemetryHistory) ? s.telemetryHistory.slice(-10) : [],
+    })),
+    customers: db.customers,
+    loadRequests: db.loadRequests,
+    vehicles: db.vehicles,
+    inventory: db.inventory,
+    epods: db.epods.map((e) => ({
+      ...e,
+      signatureDataUrl:
+        typeof e.signatureDataUrl === 'string' && e.signatureDataUrl.length <= 35_000
+          ? e.signatureDataUrl
+          : '',
+      attachments: Array.isArray(e.attachments)
+        ? e.attachments.map((att) => ({
+            ...att,
+            dataUrl:
+              typeof att.dataUrl === 'string' && att.dataUrl.length <= 35_000
+                ? att.dataUrl
+                : '',
+          }))
+        : [],
+    })),
+    notifications: db.notifications.slice(0, 200),
+    alertRules: db.alertRules,
+    historyActions: db.historyActions.slice(0, 200),
+    auditLogs: db.auditLogs.slice(0, 200),
+    backups: db.backups.slice(0, 30),
+  };
+}
+
+export function applyClientWorkspaceSnapshot(
+  db: LogisticsDatabase,
+  snapshot: Record<string, unknown>
+): boolean {
+  if (!snapshot || typeof snapshot !== 'object') return false;
+  let applied = false;
+
+  if (Array.isArray(snapshot.roles) && snapshot.roles.length > 0) {
+    db.roles = snapshot.roles as RolePreset[];
+    applied = true;
+  }
+
+  if (Array.isArray(snapshot.users) && snapshot.users.length > 0) {
+    const existingUsersById = new Map(db.users.map((u) => [u.id, u]));
+    db.users = (snapshot.users as Array<Record<string, unknown>>).map((u) => {
+      const id = String(u.id || '');
+      const local = existingUsersById.get(id);
+      return {
+        id,
+        username: String(u.username || local?.username || id),
+        email: String(u.email || local?.email || ''),
+        fullName: String(u.fullName || local?.fullName || id),
+        phone: String(u.phone || local?.phone || ''),
+        roleId: String(u.roleId || local?.roleId || 'role-customer'),
+        roleName: String(u.roleName || local?.roleName || 'Customer / Shipper'),
+        status: (u.status === 'Locked' || u.status === 'Disabled'
+          ? u.status
+          : 'Active') as SystemUser['status'],
+        terminal: typeof u.terminal === 'string' ? u.terminal : local?.terminal,
+        region: typeof u.region === 'string' ? u.region : local?.region,
+        avatarUrl:
+          typeof u.avatarUrl === 'string' && u.avatarUrl.length > 0
+            ? u.avatarUrl
+            : local?.avatarUrl,
+        linkedDriverId:
+          typeof u.linkedDriverId === 'string' ? u.linkedDriverId : local?.linkedDriverId,
+        passwordHash:
+          typeof u.passwordHash === 'string' && u.passwordHash.length > 0
+            ? u.passwordHash
+            : local?.passwordHash || '',
+        lastLoginAt: typeof u.lastLoginAt === 'string' ? u.lastLoginAt : local?.lastLoginAt,
+        createdAt: typeof u.createdAt === 'string' ? u.createdAt : new Date().toISOString(),
+        updatedAt: typeof u.updatedAt === 'string' ? u.updatedAt : new Date().toISOString(),
+      };
     });
-  }, 1200);
+    applied = true;
+  }
+
+  if (Array.isArray(snapshot.customers)) {
+    db.customers = snapshot.customers as CustomerCompany[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.vehicles)) {
+    db.vehicles = snapshot.vehicles as FleetVehicle[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.loadRequests)) {
+    db.loadRequests = snapshot.loadRequests as LoadRequest[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.shipments)) {
+    db.shipments = snapshot.shipments as Shipment[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.epods)) {
+    const existingEpodsById = new Map(db.epods.map((e) => [e.id, e]));
+    db.epods = (snapshot.epods as EpodSubmission[]).map((e) => {
+      const local = existingEpodsById.get(e.id);
+      return {
+        ...e,
+        signatureDataUrl: e.signatureDataUrl || local?.signatureDataUrl || '',
+        attachments:
+          Array.isArray(e.attachments) && e.attachments.some((a) => Boolean(a.dataUrl))
+            ? e.attachments
+            : local?.attachments ?? e.attachments ?? [],
+      };
+    });
+    applied = true;
+  }
+  if (Array.isArray(snapshot.inventory)) {
+    db.inventory = snapshot.inventory as InventoryItem[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.notifications)) {
+    db.notifications = snapshot.notifications as AlertNotification[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.alertRules)) {
+    db.alertRules = snapshot.alertRules as AlertRule[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.historyActions)) {
+    db.historyActions = snapshot.historyActions as HistoryActionEntry[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.auditLogs)) {
+    db.auditLogs = snapshot.auditLogs as AuditLogEntry[];
+    applied = true;
+  }
+  if (Array.isArray(snapshot.backups)) {
+    db.backups = snapshot.backups as BackupSnapshotMeta[];
+    applied = true;
+  }
+
+  if (snapshot.settings && typeof snapshot.settings === 'object') {
+    const s = snapshot.settings as Record<string, unknown>;
+    db.settings = {
+      ...db.settings,
+      ...(s as Partial<LogisticsDatabase['settings']>),
+      operatingHubs:
+        Array.isArray(s.operatingHubs) && s.operatingHubs.length > 0
+          ? (s.operatingHubs as LogisticsDatabase['settings']['operatingHubs'])
+          : db.settings.operatingHubs,
+      exportHeaderImage:
+        typeof s.exportHeaderImage === 'string' && s.exportHeaderImage.startsWith('data:image/')
+          ? s.exportHeaderImage
+          : db.settings.exportHeaderImage,
+      exportFooterImage:
+        typeof s.exportFooterImage === 'string' && s.exportFooterImage.startsWith('data:image/')
+          ? s.exportFooterImage
+          : db.settings.exportFooterImage,
+    };
+    applied = true;
+  }
+
+  if (snapshot.meta && typeof snapshot.meta === 'object') {
+    const m = snapshot.meta as Record<string, unknown>;
+    db.meta = {
+      ...db.meta,
+      version: typeof m.version === 'number' ? m.version : db.meta.version,
+      bootstrapped: typeof m.bootstrapped === 'boolean' ? m.bootstrapped : db.meta.bootstrapped,
+      lastUpdatedAt:
+        typeof m.lastUpdatedAt === 'string' ? m.lastUpdatedAt : db.meta.lastUpdatedAt,
+      processedMutationIds: Array.isArray(m.processedMutationIds)
+        ? (m.processedMutationIds as string[])
+        : db.meta.processedMutationIds,
+    };
+  }
+
+  if (db.users.some((u) => u.roleId === 'role-super-admin' && Boolean(u.passwordHash))) {
+    db.meta.bootstrapped = true;
+  }
+
+  return applied;
 }

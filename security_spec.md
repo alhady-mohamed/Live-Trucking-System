@@ -34,3 +34,5 @@
 10. **Client Timestamp Forgery**: User creates `/vehicles/veh-forge-1` or `/historyActions/hist-forge-1` with client string timestamp instead of `serverTimestamp()` -> rejected by `incoming().createdAt == request.time`.
 11. **Value & Array Poisoning on Allowed Fields**: Owner updates `alertRules.channels` with `['email', 'sms', 'webhook', 'extra']` or invalid type `99999` on `status` -> rejected by `isValidAlertRule(incoming())` / `isValidShipment(incoming())`.
 12. **ID Poisoning / Resource Exhaustion**: User attempts to create `/customers/../../evil$id` or a 200-char ID -> rejected by `isValidId(customerId)`.
+13. **WorkspaceBucket Non-Admin & Array Overflow**: Non-admin or unverified user attempts to read/write `/workspaceBuckets/users`, or an actor sends `items.size() > 500` or stringified JSON payload -> rejected by `isAdmin()`, `isVerified()`, and `isValidWorkspaceBucket(incoming())`.
+

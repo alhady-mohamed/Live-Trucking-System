@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { User as FirebaseAuthUser } from 'firebase/auth';
 import type {
   AlertNotification,
   AlertRule,
@@ -22,7 +23,21 @@ import {
   setAuthToken,
   setPreviewRoleHeader,
 } from './lib/api.ts';
+import {
+  signInWithGoogle,
+  signOutFirebase,
+  subscribeFirebaseAuth,
+} from './firebase.ts';
+import {
+  extractFriendlyFirestoreError,
+  pullWorkspaceFromClientFirestore,
+  pushWorkspaceToClientFirestore,
+  resetClientCloudCache,
+  type WorkspaceSectionId,
+  type WorkspaceSnapshotPayload,
+} from './lib/cloudBridge.ts';
 import { isRtlLocale, LOCALE_LABELS, tr, translate } from './lib/i18n.ts';
+import { setDocumentExportBranding } from './lib/exports.ts';
 import { LocaleProvider } from './context/LocaleContext.tsx';
 import {
   cacheOfflineSnapshot,
@@ -138,7 +153,6 @@ export default function App() {
   const [loadRequests, setLoadRequests] = useState<LoadRequest[]>([]);
   const [epods, setEpods] = useState<EpodSubmission[]>([]);
   const [inventory, setInventory] = useState<InventoryItem[]>([]);
-  const [webhookSecretConfigured, setWebhookSecretConfigured] = useState(false);
   const [analytics, setAnalytics] = useState<AnalyticsPayload | null>(null);
   const [notifications, setNotifications] = useState<AlertNotification[]>([]);
   const [alertRules, setAlertRules] = useState<AlertRule[]>([]);
@@ -147,6 +161,19 @@ export default function App() {
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [backups, setBackups] = useState<BackupSnapshotMeta[]>([]);
   const [pendingEpods, setPendingEpods] = useState<QueuedEpodPayload[]>([]);
+
+  // Client-side Firebase Auth & Firestore Cloud Sync state
+  const [fbUser, setFbUser] = useState<FirebaseAuthUser | null>(null);
+  const [fbAuthReady, setFbAuthReady] = useState(false);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudLastSyncedAt, setCloudLastSyncedAt] = useState<string | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [cloudRestored, setCloudRestored] = useState(false);
+  const [cloudBucketCounts, setCloudBucketCounts] = useState<
+    Partial<Record<WorkspaceSectionId, number>>
+  >({});
+  const cloudSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hydrationUidRef = useRef<string | null>(null);
 
   const darkMode =
     themeMode === 'dark' || (themeMode === 'system' && systemPrefersDark);
@@ -182,26 +209,144 @@ export default function App() {
     localStorage.setItem('sahan_locale', locale);
   }, [locale]);
 
-  // Initial server bootstrap check
   useEffect(() => {
+    if (!settings) return;
+    setDocumentExportBranding({
+      companyName: settings.companyName,
+      hotlinePhone: settings.hotlinePhone,
+      supportEmail: settings.supportEmail,
+      headquartersCity: settings.headquartersCity,
+      exportHeaderImage: settings.exportHeaderImage,
+      exportFooterImage: settings.exportFooterImage,
+    });
+  }, [settings]);
+
+  // Subscribe to Firebase Google Auth state (zero-IAM client cloud database access)
+  useEffect(() => {
+    const unsub = subscribeFirebaseAuth((nextUser, ready) => {
+      setFbUser(nextUser);
+      setFbAuthReady(ready);
+      if (!nextUser) {
+        hydrationUidRef.current = null;
+        resetClientCloudCache();
+        setCloudBucketCounts({});
+        setCloudError(null);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Initial server bootstrap check
+  const refreshAuthStatus = useCallback(async (): Promise<boolean> => {
+    try {
+      const st = await apiRequest<{
+        bootstrapped: boolean;
+        envPasscodeActive: boolean;
+        defaultLocale: LocaleCode;
+        backupEncryptionEnabled: boolean;
+      }>('/api/auth/status');
+      setBootstrapped(st.bootstrapped);
+      setEnvPasscodeActive(st.envPasscodeActive);
+      setBackupEncryptionEnabled(st.backupEncryptionEnabled);
+      return st.bootstrapped;
+    } catch {
+      return false;
+    } finally {
+      setAuthChecked(true);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshAuthStatus();
+  }, [refreshAuthStatus]);
+
+  const syncWorkspaceToCloud = useCallback(
+    async (force = false): Promise<void> => {
+      if (!fbUser?.emailVerified || actualRole?.id !== 'role-super-admin') return;
+      setCloudSyncing(true);
+      try {
+        const res = await apiRequest<{ snapshot: WorkspaceSnapshotPayload }>(
+          '/api/cloud/snapshot'
+        );
+        const result = await pushWorkspaceToClientFirestore(res.snapshot, { force });
+        setCloudBucketCounts(result.bucketCounts);
+        setCloudLastSyncedAt(result.syncedAt);
+        setCloudError(null);
+      } catch (err) {
+        setCloudError(extractFriendlyFirestoreError(err));
+      } finally {
+        setCloudSyncing(false);
+      }
+    },
+    [fbUser, actualRole]
+  );
+
+  const scheduleClientCloudSync = useCallback(() => {
+    if (!fbUser?.emailVerified || actualRole?.id !== 'role-super-admin') return;
+    if (cloudSyncTimerRef.current) {
+      clearTimeout(cloudSyncTimerRef.current);
+    }
+    cloudSyncTimerRef.current = setTimeout(() => {
+      cloudSyncTimerRef.current = null;
+      void syncWorkspaceToCloud(false);
+    }, 650);
+  }, [fbUser, actualRole, syncWorkspaceToCloud]);
+
+  useEffect(() => {
+    return () => {
+      if (cloudSyncTimerRef.current) {
+        clearTimeout(cloudSyncTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Automatic cold-start hydration from Firestore when Firebase Google session is active
+  useEffect(() => {
+    if (!authChecked || !fbAuthReady || !fbUser?.emailVerified) return;
+    const pullKey = `${fbUser.uid}:${user ? actualRole?.id || 'user' : 'guest'}`;
+    if (hydrationUidRef.current === pullKey) return;
+    hydrationUidRef.current = pullKey;
+
     void (async () => {
       try {
-        const st = await apiRequest<{
-          bootstrapped: boolean;
-          envPasscodeActive: boolean;
-          defaultLocale: LocaleCode;
-          backupEncryptionEnabled: boolean;
-        }>('/api/auth/status');
-        setBootstrapped(st.bootstrapped);
-        setEnvPasscodeActive(st.envPasscodeActive);
-        setBackupEncryptionEnabled(st.backupEncryptionEnabled);
-      } catch {
-        // Offline start fallback
-      } finally {
-        setAuthChecked(true);
+        const pull = await pullWorkspaceFromClientFirestore();
+        setCloudBucketCounts(pull.bucketCounts);
+        setCloudError(null);
+
+        if (pull.hasCloudData && !bootstrapped) {
+          const idToken = await fbUser.getIdToken();
+          const hydrated = await apiRequest<{
+            ok: boolean;
+            restored: boolean;
+            bootstrapped: boolean;
+          }>('/api/cloud/hydrate-client', {
+            method: 'POST',
+            body: JSON.stringify({
+              snapshot: pull.snapshot,
+              firebaseIdToken: idToken,
+            }),
+          });
+          if (hydrated.restored) {
+            setCloudRestored(true);
+            await refreshAuthStatus();
+          }
+        } else if (!pull.hasCloudData && user && actualRole?.id === 'role-super-admin') {
+          await syncWorkspaceToCloud(true);
+        }
+      } catch (err) {
+        setCloudError(extractFriendlyFirestoreError(err));
       }
     })();
-  }, []);
+  }, [
+    authChecked,
+    fbAuthReady,
+    fbUser,
+    bootstrapped,
+    user,
+    actualRole,
+    refreshAuthStatus,
+    syncWorkspaceToCloud,
+  ]);
 
   const refreshPendingQueue = useCallback(async () => {
     const queued = await listPendingEpods();
@@ -284,20 +429,17 @@ export default function App() {
 
     if (canAccessPage(perms, 'inventory')) {
       tasks.push(
-        apiRequest<{ inventory: InventoryItem[]; webhookSecretConfigured: boolean }>('/api/inventory')
+        apiRequest<{ inventory: InventoryItem[] }>('/api/inventory')
           .then((res) => {
             setInventory(res.inventory);
-            setWebhookSecretConfigured(res.webhookSecretConfigured);
             void cacheOfflineSnapshot('inventory', res);
           })
           .catch(async () => {
             const cached = await getOfflineSnapshot<{
               inventory: InventoryItem[];
-              webhookSecretConfigured: boolean;
             }>('inventory');
             if (cached?.inventory) {
               setInventory(cached.inventory);
-              setWebhookSecretConfigured(Boolean(cached.webhookSecretConfigured));
             }
           })
       );
@@ -449,6 +591,71 @@ export default function App() {
     }
   };
 
+  const handleConnectCloudGoogle = useCallback(async () => {
+    setCloudError(null);
+    hydrationUidRef.current = null;
+    try {
+      await signInWithGoogle();
+    } catch (err) {
+      setCloudError(extractFriendlyFirestoreError(err));
+      throw err;
+    }
+  }, []);
+
+  const handleDisconnectCloudGoogle = useCallback(async () => {
+    await signOutFirebase();
+    resetClientCloudCache();
+    hydrationUidRef.current = null;
+    setCloudBucketCounts({});
+    setCloudLastSyncedAt(null);
+    setCloudRestored(false);
+    setCloudError(null);
+  }, []);
+
+  const handlePullCloudNow = useCallback(async () => {
+    if (!fbUser?.emailVerified) return;
+    setCloudSyncing(true);
+    setCloudError(null);
+    try {
+      const pull = await pullWorkspaceFromClientFirestore();
+      setCloudBucketCounts(pull.bucketCounts);
+      if (!pull.hasCloudData) return;
+
+      const idToken = await fbUser.getIdToken();
+      await apiRequest<{ ok: boolean; restored: boolean }>('/api/cloud/hydrate-client', {
+        method: 'POST',
+        body: JSON.stringify({
+          snapshot: pull.snapshot,
+          force: true,
+          firebaseIdToken: idToken,
+        }),
+      });
+      setCloudRestored(true);
+      await refreshAuthStatus();
+      if (effectiveRole) {
+        const me = await apiRequest<{
+          user: PublicSystemUser;
+          actualRole: RolePreset;
+          role: RolePreset;
+          roles: RolePreset[];
+          settings: SystemSettings;
+        }>('/api/auth/me');
+        setUser(me.user);
+        setActualRole(me.actualRole);
+        setEffectiveRole(me.role);
+        setRoles(me.roles);
+        setSettings(me.settings);
+        await loadWorkspaceData(me.role);
+      }
+    } catch (err) {
+      const friendly = extractFriendlyFirestoreError(err);
+      setCloudError(friendly);
+      throw new Error(friendly);
+    } finally {
+      setCloudSyncing(false);
+    }
+  }, [fbUser, effectiveRole, refreshAuthStatus, loadWorkspaceData]);
+
   const handleAuthenticated = async (payload: {
     token: string;
     user: PublicSystemUser;
@@ -468,6 +675,9 @@ export default function App() {
     const firstAllowed = ALL_NAV_ITEMS.find((item) => canAccessPage(payload.role.permissions, item.id));
     if (firstAllowed) setActivePage(firstAllowed.id);
     await loadWorkspaceData(payload.role);
+    if (fbUser?.emailVerified && payload.role.id === 'role-super-admin') {
+      void syncWorkspaceToCloud(false);
+    }
   };
 
   const handleLogout = () => {
@@ -479,6 +689,14 @@ export default function App() {
     setEffectiveRole(null);
     void clearOfflineWorkspaceSnapshots();
   };
+
+  const handleWorkspaceMutation = useCallback(
+    async (roleToUse: RolePreset) => {
+      await loadWorkspaceData(roleToUse);
+      scheduleClientCloudSync();
+    },
+    [loadWorkspaceData, scheduleClientCloudSync]
+  );
 
   // Public Tracking Portal View (no login required)
   if (publicTrackCode !== null) {
@@ -524,6 +742,11 @@ export default function App() {
           onToggleDark={() => setThemeMode(darkMode ? 'light' : 'dark')}
           onAuthenticated={(payload) => void handleAuthenticated(payload)}
           onOpenPublicTracking={(code) => setPublicTrackCode(code || 'SOM-2026-4810')}
+          cloudEmail={fbUser?.emailVerified ? fbUser.email : null}
+          cloudRestored={cloudRestored}
+          cloudError={cloudError}
+          onConnectCloudGoogle={handleConnectCloudGoogle}
+          onDisconnectCloudGoogle={handleDisconnectCloudGoogle}
         />
         <OfflineIndicator
           pendingCount={pendingEpods.length}
@@ -584,7 +807,7 @@ export default function App() {
               hubs={activeOperatingHubs}
               selectedShipmentId={selectedShipmentId}
               onSelectShipment={setSelectedShipmentId}
-              onShipmentsChanged={() => void loadWorkspaceData(effectiveRole)}
+              onShipmentsChanged={() => void handleWorkspaceMutation(effectiveRole)}
               onOpenPublicTracking={(code) => setPublicTrackCode(code)}
               permissions={effectiveRole.permissions}
               locale={locale}
@@ -602,7 +825,7 @@ export default function App() {
               permissions={effectiveRole.permissions}
               currency={settings.currency}
               highlightedRequestId={highlightedRequestId}
-              onDataChanged={() => void loadWorkspaceData(effectiveRole)}
+              onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
               onJumpToShipment={(id) => {
                 setSelectedShipmentId(id);
                 setActivePage('map');
@@ -619,7 +842,7 @@ export default function App() {
               settings={settings}
               permissions={effectiveRole.permissions}
               currency={settings.currency}
-              onDataChanged={() => void loadWorkspaceData(effectiveRole)}
+              onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
               onJumpToShipment={(id) => {
                 setSelectedShipmentId(id);
                 setActivePage('map');
@@ -636,7 +859,7 @@ export default function App() {
               pendingQueue={pendingEpods}
               companyName={settings.companyName}
               permissions={effectiveRole.permissions}
-              onDataChanged={() => void loadWorkspaceData(effectiveRole)}
+              onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
               onSyncQueue={() => void handleSyncOfflineQueue()}
               searchQuery={pageSearch.epod ?? ''}
               onSearchChange={(q) => setSearchForPage('epod', q)}
@@ -647,9 +870,8 @@ export default function App() {
             <InventoryModule
               items={inventory}
               hubs={activeOperatingHubs}
-              webhookSecretConfigured={webhookSecretConfigured}
               permissions={effectiveRole.permissions}
-              onDataChanged={() => void loadWorkspaceData(effectiveRole)}
+              onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
               searchQuery={pageSearch.inventory ?? ''}
               onSearchChange={(q) => setSearchForPage('inventory', q)}
             />
@@ -671,7 +893,7 @@ export default function App() {
               notifications={notifications}
               alertRules={alertRules}
               permissions={effectiveRole.permissions}
-              onDataChanged={() => void loadWorkspaceData(effectiveRole)}
+              onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
               onJumpToShipment={(id) => {
                 setSelectedShipmentId(id);
                 setActivePage('map');
@@ -693,7 +915,7 @@ export default function App() {
               historyActions={historyActions}
               auditLogs={auditLogs}
               permissions={effectiveRole.permissions}
-              onDataChanged={() => void loadWorkspaceData(effectiveRole)}
+              onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
               searchQuery={pageSearch.management ?? ''}
               onSearchChange={(q) => setSearchForPage('management', q)}
             />
@@ -713,9 +935,24 @@ export default function App() {
               onChangeLocale={setLocale}
               onChangeThemeMode={setThemeMode}
               onChangeSystemColor={setSystemColor}
-              onSettingsUpdated={setSettings}
-              onUserUpdated={setUser}
-              onDataChanged={() => void loadWorkspaceData(effectiveRole)}
+              onSettingsUpdated={(nextSettings) => {
+                setSettings(nextSettings);
+                scheduleClientCloudSync();
+              }}
+              onUserUpdated={(nextUser) => {
+                setUser(nextUser);
+                scheduleClientCloudSync();
+              }}
+              onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
+              cloudUserEmail={fbUser?.emailVerified ? fbUser.email : null}
+              cloudSyncing={cloudSyncing}
+              cloudLastSyncedAt={cloudLastSyncedAt}
+              cloudError={cloudError}
+              cloudBucketCounts={cloudBucketCounts}
+              onConnectCloudGoogle={handleConnectCloudGoogle}
+              onDisconnectCloudGoogle={handleDisconnectCloudGoogle}
+              onSyncCloudNow={() => syncWorkspaceToCloud(true)}
+              onPullCloudNow={handlePullCloudNow}
               searchQuery={pageSearch.settings ?? ''}
               onSearchChange={(q) => setSearchForPage('settings', q)}
             />

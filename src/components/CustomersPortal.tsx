@@ -46,6 +46,7 @@ import {
   PageTabBar,
 } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
 
 interface CustomersPortalProps {
   loadRequests: LoadRequest[];
@@ -514,6 +515,150 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
               </button>
             )}
           </>
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={
+              activeTab === 'directory'
+                ? {
+                    fileNameBase: 'sahan-xamuul-shippers',
+                    pdfTitle: 'Verified Shippers & Customers Directory',
+                    companyName: settings.companyName,
+                    headers: [
+                      'Reg Code',
+                      'Company Name',
+                      'Industry',
+                      'Contact Person',
+                      'Email',
+                      'Phone',
+                      'City',
+                      'Verified',
+                      'Total Loads',
+                    ],
+                    rows: filteredCustomers.map((c) => [
+                      c.registrationCode,
+                      c.companyName,
+                      c.industry,
+                      c.contactName,
+                      c.email || '-',
+                      c.phone || '-',
+                      c.city,
+                      c.verified ? 'Yes' : 'Pending',
+                      c.totalLoads,
+                    ]),
+                  }
+                : {
+                    fileNameBase: 'sahan-xamuul-load-requests',
+                    pdfTitle: 'Customer Cargo Load Requests',
+                    companyName: settings.companyName,
+                    headers: [
+                      'Request Code',
+                      'Shipper',
+                      'Origin',
+                      'Destination',
+                      'Cargo Title',
+                      'Weight (kg)',
+                      'Vehicle Class',
+                      'Offered Rate (USD)',
+                      'Pickup Date',
+                      'Status',
+                    ],
+                    rows: (activeTab === 'customer_view' ? filteredCustomerView : filteredRequests).map((r) => [
+                      r.requestCode,
+                      r.customerName,
+                      r.originCity,
+                      r.destinationCity,
+                      r.cargoTitle,
+                      r.weightKg,
+                      r.requiredVehicleType,
+                      r.offeredRateUsd,
+                      r.pickupDate,
+                      r.status,
+                    ]),
+                  }
+            }
+            importConfig={
+              activeTab === 'directory'
+                ? canDirectoryWrite || hasPermission(permissions, 'customers', 'directory', 'import')
+                  ? {
+                      entityLabel: tr('Shipper Directory'),
+                      templateFileName: 'sahan-shippers-template.csv',
+                      templateHeaders: [
+                        'companyName',
+                        'contactName',
+                        'city',
+                        'phone',
+                        'email',
+                        'industry',
+                        'registrationCode',
+                        'verified',
+                      ],
+                      templateSampleRows: [
+                        [
+                          'Banadir Agri Imports Ltd',
+                          'Xasan Maxamed Warsame',
+                          'Muqdisho',
+                          '+252 61 555 0192',
+                          'dispatch@banadiragri.so',
+                          'Import & Wholesale',
+                          'SOM-COM-4088',
+                          'true',
+                        ],
+                      ],
+                      onImportRows: async (records) => {
+                        const res = await apiRequest<{ imported: number; skipped: number }>(
+                          '/api/bulk-import/customers',
+                          { method: 'POST', body: JSON.stringify({ rows: records }) }
+                        );
+                        onDataChanged();
+                        return res;
+                      },
+                    }
+                  : undefined
+                : canSubmit || hasPermission(permissions, 'customers', 'submissions', 'import')
+                ? {
+                    entityLabel: tr('Load Requests'),
+                    templateFileName: 'sahan-load-requests-template.csv',
+                    templateHeaders: [
+                      'customerName',
+                      'originCity',
+                      'destinationCity',
+                      'cargoTitle',
+                      'weightKg',
+                      'packageCount',
+                      'requiredVehicleType',
+                      'priority',
+                      'offeredRateUsd',
+                      'pickupDate',
+                      'cargoDescription',
+                    ],
+                    templateSampleRows: [
+                      [
+                        customers[0]?.companyName || 'Al-Baraka Wholesale',
+                        'Berbera',
+                        'Hargeysa',
+                        'Dry Cereals & Cooking Oil',
+                        18000,
+                        320,
+                        'Xamuul Weyn 20T',
+                        'Standard',
+                        1650,
+                        new Date(Date.now() + 86400 * 1000).toISOString().slice(0, 10),
+                        'Palletized bags, tarpaulin cover required',
+                      ],
+                    ],
+                    onImportRows: async (records) => {
+                      const res = await apiRequest<{ imported: number; skipped: number }>(
+                        '/api/bulk-import/load_requests',
+                        { method: 'POST', body: JSON.stringify({ rows: records }) }
+                      );
+                      onDataChanged();
+                      return res;
+                    },
+                  }
+                : undefined
+            }
+          />
         }
       />
 

@@ -19,6 +19,7 @@ interface PageTabBarProps<T extends string = string> {
   onChange: (id: T) => void;
   meta?: React.ReactNode;
   actions?: React.ReactNode;
+  toolbarActions?: React.ReactNode;
 }
 
 export const BANNER_GLASS_PRIMARY_BTN =
@@ -40,9 +41,10 @@ export function PageTabBar<T extends string = string>({
   onChange,
   meta,
   actions,
+  toolbarActions,
 }: PageTabBarProps<T>) {
   const hasHeaderBanner = Boolean(title || subtitle || BannerIcon);
-  const hasUtilitySlot = Boolean(meta || actions);
+  const hasUtilitySlot = Boolean(meta || actions || toolbarActions);
   const pillGroupId = useId();
   const shouldReduceMotion = useReducedMotion();
   const { tr } = useTranslation();
@@ -53,7 +55,7 @@ export function PageTabBar<T extends string = string>({
 
   return (
     <div
-      className={`relative rounded-2xl border border-slate-200/90 dark:border-slate-800/90 shadow-2xs overflow-hidden ${
+      className={`relative rounded-2xl border border-slate-200/90 dark:border-slate-800/90 shadow-2xs ${
         hasHeaderBanner ? 'bg-[#0B2239]' : 'bg-white/80 dark:bg-[#0D1526]/80 backdrop-blur-md'
       }`}
     >
@@ -64,15 +66,15 @@ export function PageTabBar<T extends string = string>({
             alt=""
             aria-hidden="true"
             referrerPolicy="no-referrer"
-            className="pointer-events-none absolute inset-0 h-full w-full object-cover object-[center_42%] select-none"
+            className="pointer-events-none absolute inset-0 h-full w-full rounded-2xl object-cover object-[center_42%] select-none"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-r rtl:bg-gradient-to-l from-[#07182B]/92 via-[#0B2642]/76 to-[#0D2F52]/45 dark:from-[#06111F]/94 dark:via-[#091C32]/84 dark:to-[#0C2644]/55"
+            className="pointer-events-none absolute inset-0 rounded-2xl bg-gradient-to-r rtl:bg-gradient-to-l from-[#07182B]/92 via-[#0B2642]/76 to-[#0D2F52]/45 dark:from-[#06111F]/94 dark:via-[#091C32]/84 dark:to-[#0C2644]/55"
           />
           <div
             aria-hidden="true"
-            className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#07182B]/50 via-[#07182B]/12 to-transparent"
+            className="pointer-events-none absolute inset-0 rounded-2xl bg-gradient-to-t from-[#07182B]/50 via-[#07182B]/12 to-transparent"
           />
 
           <div className="relative z-10 min-h-[120px] sm:min-h-[140px] lg:min-h-[156px] px-5 sm:px-7 pt-5 sm:pt-6 pb-4 sm:pb-5 flex flex-col sm:flex-row sm:items-end justify-between gap-4 sm:gap-6">
@@ -118,7 +120,7 @@ export function PageTabBar<T extends string = string>({
             role="tablist"
             aria-label={tr('Page sections')}
             className={`relative flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden min-w-0 ${
-              (!hasHeaderBanner && hasUtilitySlot) || (hasHeaderBanner && meta)
+              (!hasHeaderBanner && hasUtilitySlot) || (hasHeaderBanner && (meta || toolbarActions))
                 ? hasHeaderBanner
                   ? 'pb-2 lg:pb-0 border-b lg:border-b-0 border-white/20'
                   : 'pb-2 lg:pb-0 border-b lg:border-b-0 border-slate-200/75 dark:border-slate-800/75'
@@ -211,7 +213,7 @@ export function PageTabBar<T extends string = string>({
             })}
           </motion.div>
 
-          {(meta || (!hasHeaderBanner && actions)) && (
+          {(meta || toolbarActions || (!hasHeaderBanner && actions)) && (
             <div className="flex flex-wrap items-center justify-between lg:justify-end gap-2.5 pt-2 lg:pt-0 shrink-0">
               {meta && (
                 <div
@@ -224,11 +226,16 @@ export function PageTabBar<T extends string = string>({
                   {meta}
                 </div>
               )}
-              {!hasHeaderBanner && meta && actions && (
+              {meta && (toolbarActions || (!hasHeaderBanner && actions)) && (
                 <span
                   aria-hidden="true"
-                  className="hidden sm:block h-4 w-px bg-slate-200 dark:bg-slate-800"
+                  className={`hidden sm:block h-4 w-px ${
+                    hasHeaderBanner ? 'bg-white/25' : 'bg-slate-200 dark:bg-slate-800'
+                  }`}
                 />
+              )}
+              {toolbarActions && (
+                <div className="flex flex-wrap items-center gap-2">{toolbarActions}</div>
               )}
               {!hasHeaderBanner && actions && (
                 <div className="flex flex-wrap items-center justify-end gap-2 ms-auto lg:ms-0">

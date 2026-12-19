@@ -57,12 +57,15 @@ import {
   toPublicUser,
 } from './server/store.ts';
 import {
+  applyClientWorkspaceSnapshot,
+  buildWorkspaceSnapshotForClient,
   flushFirestoreSync,
   getFirestoreCloudStatus,
   hasPendingFirestoreSync,
   hydrateDatabaseFromFirestore,
   syncDatabaseToFirestore,
   syncUserCredentialsFromFirestore,
+  verifyFirebaseAdminIdToken,
 } from './server/firestoreAdmin.ts';
 
 interface AuthContext {
@@ -99,7 +102,7 @@ async function ensureFirestoreHydrated(): Promise<void> {
   const now = Date.now();
   const shouldHydrate = isVercel
     ? !hydratedOnce || now - lastHydratedAtMs >= VERCEL_HYDRATION_TTL_MS
-    : !hydratedOnce && !hasLocalDbFile();
+    : !hydratedOnce && (!hasLocalDbFile() || !isAdminBootstrapped(loadDb()));
 
   if (!shouldHydrate) return;
   if (inFlightHydration) return inFlightHydration;
@@ -1751,6 +1754,21 @@ app.patch('/api/inventory/:id', requirePermission('inventory', 'stock', 'update'
     return;
   }
   const body = req.body as Partial<InventoryItem>;
+  if (body.sku?.trim()) {
+    const nextSku = body.sku.trim().toUpperCase();
+    const conflict = db.inventory.find(
+      (i) => i.id !== item.id && i.sku.toUpperCase() === nextSku
+    );
+    if (conflict) {
+      res.status(409).json({ error: `SKU ${nextSku} already exists.` });
+      return;
+    }
+    item.sku = nextSku;
+  }
+  if (body.name?.trim()) item.name = body.name.trim();
+  if (body.category?.trim()) item.category = body.category.trim();
+  if (body.hubCity?.trim()) item.hubCity = getHubByName(body.hubCity, db.settings.operatingHubs).name;
+  if (body.unit?.trim()) item.unit = body.unit.trim();
   if (typeof body.quantityOnHand === 'number') item.quantityOnHand = Math.max(0, Math.round(body.quantityOnHand));
   if (typeof body.reservedQty === 'number') item.reservedQty = Math.max(0, Math.round(body.reservedQty));
   if (typeof body.reorderThreshold === 'number') item.reorderThreshold = Math.max(0, Math.round(body.reorderThreshold));
@@ -1770,10 +1788,31 @@ app.patch('/api/inventory/:id', requirePermission('inventory', 'stock', 'update'
     actorName: user.fullName,
     actorRole: effectiveRole.name,
     entityCode: item.sku,
-    summary: `Updated ${item.sku} on-hand to ${item.quantityOnHand} ${item.unit} (${item.hubCity}).`,
+    summary: `Updated ${item.sku} (${item.name}) on-hand to ${item.quantityOnHand} ${item.unit} (${item.hubCity}).`,
   });
   saveDb(db);
   res.json({ item });
+});
+
+app.delete('/api/inventory/:id', requirePermission('inventory', 'stock', 'update'), (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const idx = db.inventory.findIndex((i) => i.id === req.params.id);
+  if (idx === -1) {
+    res.status(404).json({ error: 'Inventory SKU not found.' });
+    return;
+  }
+  const [removed] = db.inventory.splice(idx, 1);
+  appendHistoryAction(db, {
+    module: 'Inventory',
+    action: 'SKU_DELETED',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: removed.sku,
+    summary: `Deleted warehouse SKU ${removed.sku} (${removed.name}) from ${removed.hubCity}.`,
+  });
+  saveDb(db);
+  res.json({ ok: true, deletedId: removed.id });
 });
 
 // Inbound WMS Webhook verified via HMAC-SHA256 (INVENTORY_WEBHOOK_SECRET) OR authorized Bearer token
@@ -2140,8 +2179,15 @@ app.patch('/api/management/users/:id', requirePermission('management', 'users', 
     }
     target.status = body.status;
   }
-  if (body.password && body.password.length >= 6) {
+  if (typeof body.password === 'string' && body.password.trim().length > 0) {
+    if (body.password.length < 6) {
+      res.status(400).json({ error: 'Password must be at least 6 characters.' });
+      return;
+    }
     target.passwordHash = hashPassword(body.password);
+    if (target.roleId === 'role-super-admin') {
+      db.meta.bootstrapped = true;
+    }
   }
   target.updatedAt = new Date().toISOString();
 
@@ -2353,7 +2399,46 @@ app.get('/api/settings', requireAuth, (_req, res) => {
 app.patch('/api/settings', requirePermission('settings', 'general', 'update'), (req: AuthedRequest, res) => {
   const db = loadDb();
   const { user, effectiveRole } = req.auth!;
-  const body = req.body as Partial<typeof db.settings>;
+  const body = req.body as Partial<typeof db.settings> & {
+    exportHeaderImage?: string | null;
+    exportFooterImage?: string | null;
+  };
+
+  const resolveImagePatch = (
+    incoming: string | null | undefined,
+    existing: string | undefined,
+    label: string
+  ): { ok: true; value: string | undefined } | { ok: false; error: string } => {
+    if (incoming === undefined) return { ok: true, value: existing };
+    if (incoming === null || incoming === '') return { ok: true, value: undefined };
+    if (typeof incoming !== 'string' || !incoming.startsWith('data:image/')) {
+      return { ok: false, error: `${label} must be a valid image data URL.` };
+    }
+    if (incoming.length > 3_500_000) {
+      return { ok: false, error: `${label} image is too large (max ~2.5 MB).` };
+    }
+    return { ok: true, value: incoming };
+  };
+
+  const headerPatch = resolveImagePatch(
+    body.exportHeaderImage,
+    db.settings.exportHeaderImage,
+    'Document header'
+  );
+  if (!headerPatch.ok) {
+    res.status(400).json({ error: headerPatch.error });
+    return;
+  }
+  const footerPatch = resolveImagePatch(
+    body.exportFooterImage,
+    db.settings.exportFooterImage,
+    'Document footer'
+  );
+  if (!footerPatch.ok) {
+    res.status(400).json({ error: footerPatch.error });
+    return;
+  }
+
   db.settings = {
     ...db.settings,
     companyName: body.companyName?.trim() || db.settings.companyName,
@@ -2378,6 +2463,8 @@ app.patch('/api/settings', requirePermission('settings', 'general', 'update'), (
       typeof body.autoDailyBackups === 'boolean'
         ? body.autoDailyBackups
         : db.settings.autoDailyBackups,
+    exportHeaderImage: headerPatch.value,
+    exportFooterImage: footerPatch.value,
     updatedAt: new Date().toISOString(),
   };
   appendAuditLog(db, {
@@ -2387,7 +2474,7 @@ app.patch('/api/settings', requirePermission('settings', 'general', 'update'), (
     actorName: user.fullName,
     actorRole: effectiveRole.name,
     resource: 'settings/general',
-    summary: 'Updated company profile and workflow automation settings.',
+    summary: 'Updated company profile, document branding, and workflow settings.',
     ipAddress: getClientIp(req),
     deviceInfo: getDeviceInfo(req),
   });
@@ -2629,6 +2716,432 @@ app.delete('/api/settings/hubs/:id', requirePermission('settings', 'general', 'u
   res.json({ ok: true, deletedId: removed.id, settings: db.settings });
 });
 
+app.post('/api/bulk-import/:entity', requireAuth, (req: AuthedRequest, res) => {
+  const db = loadDb();
+  const { user, effectiveRole } = req.auth!;
+  const perms = effectiveRole.permissions;
+  const entity = String(req.params.entity || '').toLowerCase();
+  const body = req.body as { rows?: Array<Record<string, unknown>> };
+  const rows = Array.isArray(body.rows) ? body.rows.slice(0, 500) : [];
+
+  if (rows.length === 0) {
+    res.status(400).json({ error: 'No rows provided for bulk import.' });
+    return;
+  }
+
+  const pick = (row: Record<string, unknown>, keys: string[]): string => {
+    const map = new Map<string, string>();
+    for (const [k, v] of Object.entries(row)) {
+      if (v !== null && v !== undefined) {
+        map.set(k.toLowerCase().replace(/[^a-z0-9]/g, ''), String(v).trim());
+      }
+    }
+    for (const key of keys) {
+      const hit = map.get(key.toLowerCase().replace(/[^a-z0-9]/g, ''));
+      if (hit !== undefined && hit !== '') return hit;
+    }
+    return '';
+  };
+
+  let imported = 0;
+  let skipped = 0;
+  const nowIso = new Date().toISOString();
+
+  if (entity === 'shipments') {
+    if (!hasPermission(perms, 'map', 'live_tracking', 'import') && !hasPermission(perms, 'map', 'live_tracking', 'write')) {
+      res.status(403).json({ error: 'Permission denied to bulk import shipments.' });
+      return;
+    }
+    for (const raw of rows) {
+      const origin = pick(raw, ['originCity', 'origin', 'Origin City']);
+      const dest = pick(raw, ['destinationCity', 'destination', 'Destination City']);
+      const cargoTitle = pick(raw, ['cargoTitle', 'cargo', 'Cargo Title']);
+      if (!origin || !dest || !cargoTitle) {
+        skipped++;
+        continue;
+      }
+      const originHub = getHubByName(origin, db.settings.operatingHubs);
+      const destHub = getHubByName(dest, db.settings.operatingHubs);
+      const distanceKm = haversineDistanceKm(originHub, destHub);
+      const trackingCode = generateTrackingCode(db);
+      const plate = pick(raw, ['vehiclePlate', 'plateNumber', 'Plate']) || 'UNASSIGNED';
+      const vehicle = db.vehicles.find((v) => v.plateNumber.toUpperCase() === plate.toUpperCase());
+      const rawStatus = pick(raw, ['status', 'Status']);
+      const status: ShipmentStatus = (['Pending', 'Dispatched', 'In-Transit', 'Delayed', 'Delivered'].includes(rawStatus)
+        ? rawStatus
+        : vehicle
+        ? 'Dispatched'
+        : 'Pending') as ShipmentStatus;
+      const etaHours = Math.max(2, Math.round(distanceKm / 55));
+      const rawPriority = pick(raw, ['priority', 'Priority']);
+      const priority: LoadPriority = (['Standard', 'Priority', 'Cold Chain'].includes(rawPriority)
+        ? rawPriority
+        : 'Standard') as LoadPriority;
+      const rawVType = pick(raw, ['vehicleType', 'Vehicle Class']);
+      const vType: VehicleType = VEHICLE_TYPES.includes(rawVType as VehicleType)
+        ? (rawVType as VehicleType)
+        : vehicle?.vehicleType || 'Xamuul Weyn 20T';
+
+      const shipment: Shipment = {
+        id: `shp-${crypto.randomUUID().slice(0, 8)}`,
+        trackingCode,
+        customerName: pick(raw, ['customerName', 'shipper', 'Customer']) || 'Direct Corridor Shipper',
+        cargoTitle,
+        cargoWeightKg: Math.max(100, Number(pick(raw, ['cargoWeightKg', 'weightKg', 'Weight (kg)'])) || 12000),
+        packageCount: Math.max(1, Number(pick(raw, ['packageCount', 'packages', 'Packages'])) || 100),
+        priority,
+        originCity: originHub.name,
+        destinationCity: destHub.name,
+        originCoords: { lat: originHub.lat, lng: originHub.lng },
+        destinationCoords: { lat: destHub.lat, lng: destHub.lng },
+        currentCoords: { lat: originHub.lat, lng: originHub.lng },
+        heading: calculateBearing(originHub, destHub),
+        speedKmh: status === 'In-Transit' || status === 'Dispatched' ? 52 : 0,
+        progressPct: status === 'Delivered' ? 100 : status === 'Dispatched' ? 6 : 0,
+        distanceKm,
+        etaHours,
+        etaIso: new Date(Date.now() + etaHours * 3600 * 1000).toISOString(),
+        status,
+        vehicleId: vehicle?.id,
+        vehiclePlate: vehicle?.plateNumber || plate.toUpperCase(),
+        vehicleType: vType,
+        driverName: pick(raw, ['driverName', 'driver', 'Driver']) || vehicle?.driverName || 'Assigned at Gate',
+        driverPhone: pick(raw, ['driverPhone', 'phone', 'Driver Phone']) || vehicle?.driverPhone || db.settings.hotlinePhone,
+        carrierName: pick(raw, ['carrierName', 'carrier', 'Carrier']) || vehicle?.carrierName || db.settings.companyName,
+        rateUsd: Math.max(50, Number(pick(raw, ['rateUsd', 'rate', 'Rate (USD)'])) || 1450),
+        epodVerified: false,
+        milestones: [
+          {
+            id: `ms-${crypto.randomUUID().slice(0, 6)}`,
+            status,
+            location: `${originHub.name} Freight Terminal`,
+            note: `Bulk imported load ${trackingCode} (${originHub.name} → ${destHub.name}).`,
+            timestamp: nowIso,
+            actor: user.fullName,
+          },
+        ],
+        telemetryHistory: [
+          {
+            lat: originHub.lat,
+            lng: originHub.lng,
+            speedKmh: 0,
+            heading: calculateBearing(originHub, destHub),
+            timestamp: nowIso,
+          },
+        ],
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.shipments.unshift(shipment);
+      imported++;
+    }
+  } else if (entity === 'customers') {
+    if (!hasPermission(perms, 'customers', 'directory', 'import') && !hasPermission(perms, 'customers', 'directory', 'write')) {
+      res.status(403).json({ error: 'Permission denied to bulk import shippers.' });
+      return;
+    }
+    for (const raw of rows) {
+      const companyName = pick(raw, ['companyName', 'company', 'Company Name']);
+      const contactName = pick(raw, ['contactName', 'contact', 'Contact Name']);
+      const city = pick(raw, ['city', 'hub', 'Hub City']);
+      if (!companyName || !contactName || !city) {
+        skipped++;
+        continue;
+      }
+      if (db.customers.some((c) => c.companyName.toLowerCase() === companyName.toLowerCase())) {
+        skipped++;
+        continue;
+      }
+      const customer: CustomerCompany = {
+        id: `cust-${crypto.randomUUID().slice(0, 8)}`,
+        companyName,
+        registrationCode: pick(raw, ['registrationCode', 'code', 'Registration Code']) || `SOM-COM-${Math.floor(1000 + Math.random() * 8999)}`,
+        contactName,
+        email: pick(raw, ['email', 'Email']),
+        phone: pick(raw, ['phone', 'Phone']),
+        city: getHubByName(city, db.settings.operatingHubs).name,
+        industry: pick(raw, ['industry', 'Industry']) || 'General Freight',
+        verified: pick(raw, ['verified', 'Verified']).toLowerCase() === 'true' || pick(raw, ['verified', 'Verified']).toLowerCase() === 'yes',
+        totalLoads: 0,
+        createdAt: nowIso,
+      };
+      db.customers.unshift(customer);
+      imported++;
+    }
+  } else if (entity === 'load_requests') {
+    const allowed =
+      hasPermission(perms, 'customers', 'submissions', 'import') ||
+      hasPermission(perms, 'customers', 'submissions', 'write') ||
+      hasPermission(perms, 'customers', 'customer_view', 'write') ||
+      hasPermission(perms, 'fleet', 'load_board', 'import') ||
+      hasPermission(perms, 'fleet', 'load_board', 'write');
+    if (!allowed) {
+      res.status(403).json({ error: 'Permission denied to bulk import load requests.' });
+      return;
+    }
+    for (const raw of rows) {
+      const originCity = pick(raw, ['originCity', 'origin', 'Origin City']);
+      const destinationCity = pick(raw, ['destinationCity', 'destination', 'Destination City']);
+      const cargoTitle = pick(raw, ['cargoTitle', 'cargo', 'Cargo Title']);
+      if (!originCity || !destinationCity || !cargoTitle) {
+        skipped++;
+        continue;
+      }
+      const customerName = pick(raw, ['customerName', 'shipper', 'Shipper Name']) || db.customers[0]?.companyName || user.fullName;
+      const matchedCustomer = db.customers.find((c) => c.companyName.toLowerCase() === customerName.toLowerCase());
+      const rawVType = pick(raw, ['requiredVehicleType', 'vehicleType', 'Required Vehicle Type']);
+      const rawPriority = pick(raw, ['priority', 'Priority']);
+      const lr: LoadRequest = {
+        id: `lr-${crypto.randomUUID().slice(0, 8)}`,
+        requestCode: generateLoadRequestCode(db),
+        customerId: matchedCustomer?.id || 'cust-direct',
+        customerName: matchedCustomer?.companyName || customerName,
+        originCity: getHubByName(originCity, db.settings.operatingHubs).name,
+        destinationCity: getHubByName(destinationCity, db.settings.operatingHubs).name,
+        cargoTitle,
+        cargoDescription: pick(raw, ['cargoDescription', 'notes', 'Description']),
+        packageCount: Math.max(1, Number(pick(raw, ['packageCount', 'packages', 'Packages'])) || 50),
+        weightKg: Math.max(100, Number(pick(raw, ['weightKg', 'weight', 'Weight (kg)'])) || 5000),
+        requiredVehicleType: VEHICLE_TYPES.includes(rawVType as VehicleType) ? (rawVType as VehicleType) : 'Xamuul Weyn 20T',
+        priority: (['Standard', 'Priority', 'Cold Chain'].includes(rawPriority) ? rawPriority : 'Standard') as LoadPriority,
+        offeredRateUsd: Math.max(100, Number(pick(raw, ['offeredRateUsd', 'rateUsd', 'Offered Rate (USD)'])) || 1200),
+        pickupDate: pick(raw, ['pickupDate', 'Pickup Date']) || new Date(Date.now() + 86400 * 1000).toISOString().slice(0, 10),
+        status: db.settings.requireAdminApprovalForLoads ? 'PendingReview' : 'Published',
+        applications: [],
+        createdBy: user.fullName,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.loadRequests.unshift(lr);
+      imported++;
+    }
+  } else if (entity === 'vehicles') {
+    if (!hasPermission(perms, 'fleet', 'registry', 'import') && !hasPermission(perms, 'fleet', 'registry', 'write')) {
+      res.status(403).json({ error: 'Permission denied to bulk import fleet vehicles.' });
+      return;
+    }
+    for (const raw of rows) {
+      const plateRaw = pick(raw, ['plateNumber', 'plate', 'Plate Number']);
+      const driverName = pick(raw, ['driverName', 'driver', 'Driver Name']);
+      if (!plateRaw || !driverName) {
+        skipped++;
+        continue;
+      }
+      const plateUpper = plateRaw.toUpperCase();
+      if (db.vehicles.some((v) => v.plateNumber.toUpperCase() === plateUpper)) {
+        skipped++;
+        continue;
+      }
+      const rawVType = pick(raw, ['vehicleType', 'class', 'Vehicle Class']);
+      const vType: VehicleType = VEHICLE_TYPES.includes(rawVType as VehicleType)
+        ? (rawVType as VehicleType)
+        : 'Xamuul Weyn 20T';
+      const homeHubName = getHubByName(pick(raw, ['homeHub', 'hub', 'Home Hub']) || 'Muqdisho', db.settings.operatingHubs).name;
+      const rawAvail = pick(raw, ['availability', 'Availability']);
+      const vehicle: FleetVehicle = {
+        id: `veh-${crypto.randomUUID().slice(0, 8)}`,
+        plateNumber: plateUpper,
+        trailerNumber: pick(raw, ['trailerNumber', 'trailer', 'Trailer ID']).toUpperCase() || undefined,
+        vehicleType: vType,
+        capacityKg: Math.max(500, Number(pick(raw, ['capacityKg', 'capacity', 'Capacity (kg)'])) || VEHICLE_DEFAULT_CAPACITY[vType]),
+        driverName,
+        driverPhone: pick(raw, ['driverPhone', 'phone', 'Driver Phone']) || '+252 63 500 0000',
+        carrierName: pick(raw, ['carrierName', 'carrier', 'Carrier Company']) || db.settings.companyName,
+        homeHub: homeHubName,
+        currentHub: getHubByName(pick(raw, ['currentHub', 'Current Hub']) || homeHubName, db.settings.operatingHubs).name,
+        availability: rawAvail === 'Maintenance' ? 'Maintenance' : 'Available',
+        gpsDeviceId: pick(raw, ['gpsDeviceId', 'gps', 'GPS Device ID']).toUpperCase() || `GPS-HORN-${Math.floor(200 + Math.random() * 799)}`,
+        lastServiceDate: pick(raw, ['lastServiceDate', 'Last Service Date']) || nowIso.slice(0, 10),
+        createdAt: nowIso,
+      };
+      db.vehicles.unshift(vehicle);
+      imported++;
+    }
+  } else if (entity === 'inventory') {
+    if (!hasPermission(perms, 'inventory', 'stock', 'import') && !hasPermission(perms, 'inventory', 'stock', 'write')) {
+      res.status(403).json({ error: 'Permission denied to bulk import inventory SKUs.' });
+      return;
+    }
+    for (const raw of rows) {
+      const skuRaw = pick(raw, ['sku', 'SKU']);
+      const name = pick(raw, ['name', 'itemName', 'Item Name']);
+      const hubCity = pick(raw, ['hubCity', 'hub', 'Hub City']);
+      if (!skuRaw || !name || !hubCity) {
+        skipped++;
+        continue;
+      }
+      const skuUpper = skuRaw.toUpperCase();
+      if (db.inventory.some((i) => i.sku.toUpperCase() === skuUpper)) {
+        skipped++;
+        continue;
+      }
+      const item: InventoryItem = {
+        id: `inv-${crypto.randomUUID().slice(0, 8)}`,
+        sku: skuUpper,
+        name,
+        category: pick(raw, ['category', 'Category']) || 'General Cargo',
+        hubCity: getHubByName(hubCity, db.settings.operatingHubs).name,
+        warehouseZone: pick(raw, ['warehouseZone', 'zone', 'Warehouse Zone']) || 'Main Bay 1',
+        unit: pick(raw, ['unit', 'Unit']) || 'units',
+        quantityOnHand: Math.max(0, Number(pick(raw, ['quantityOnHand', 'onHand', 'Quantity On Hand'])) || 0),
+        reservedQty: Math.max(0, Number(pick(raw, ['reservedQty', 'reserved', 'Reserved Qty'])) || 0),
+        reorderThreshold: Math.max(0, Number(pick(raw, ['reorderThreshold', 'reorderAt', 'Reorder Threshold'])) || 25),
+        lastSyncedAt: nowIso,
+        source: 'manual',
+      };
+      db.inventory.unshift(item);
+      imported++;
+    }
+  } else if (entity === 'alert_rules') {
+    if (!hasPermission(perms, 'notifications', 'rules', 'import') && !hasPermission(perms, 'notifications', 'rules', 'write')) {
+      res.status(403).json({ error: 'Permission denied to bulk import alert rules.' });
+      return;
+    }
+    const validTriggers: AlertTriggerEvent[] = ['Pending', 'Dispatched', 'In-Transit', 'Delayed', 'Delivered', 'LowStock'];
+    for (const raw of rows) {
+      const name = pick(raw, ['name', 'ruleName', 'Rule Name']);
+      const triggerRaw = pick(raw, ['triggerEvent', 'trigger', 'Trigger Event']);
+      if (!name || !validTriggers.includes(triggerRaw as AlertTriggerEvent)) {
+        skipped++;
+        continue;
+      }
+      const webhookUrl = pick(raw, ['webhookUrl', 'Webhook URL']);
+      if (webhookUrl && !validateOutboundWebhookUrl(webhookUrl).valid) {
+        skipped++;
+        continue;
+      }
+      const channelsRaw = pick(raw, ['channels', 'Channels']).toLowerCase();
+      const channels = (['email', 'sms', 'webhook'] as const).filter((ch) => channelsRaw.includes(ch));
+      const rule: AlertRule = {
+        id: `rule-${crypto.randomUUID().slice(0, 8)}`,
+        name,
+        triggerEvent: triggerRaw as AlertTriggerEvent,
+        channels: channels.length > 0 ? [...channels] : ['email'],
+        recipientTarget: pick(raw, ['recipientTarget', 'recipient', 'Recipient Target']) || db.settings.supportEmail,
+        webhookUrl: webhookUrl || undefined,
+        enabled: pick(raw, ['enabled', 'Enabled']).toLowerCase() !== 'false',
+        createdAt: nowIso,
+      };
+      db.alertRules.unshift(rule);
+      imported++;
+    }
+  } else if (entity === 'hubs') {
+    if (!hasPermission(perms, 'settings', 'general', 'import') && !hasPermission(perms, 'settings', 'general', 'update')) {
+      res.status(403).json({ error: 'Permission denied to bulk import operating cities.' });
+      return;
+    }
+    const currentHubs = [...resolveOperatingHubs(db.settings.operatingHubs)];
+    for (const raw of rows) {
+      const name = pick(raw, ['name', 'city', 'City Name']).slice(0, 80);
+      const region = pick(raw, ['region', 'gobol', 'Region']).slice(0, 80);
+      if (!name || !region) {
+        skipped++;
+        continue;
+      }
+      if (currentHubs.some((h) => h.name.toLowerCase() === name.toLowerCase())) {
+        skipped++;
+        continue;
+      }
+      const rawCode = pick(raw, ['code', 'Code']).toUpperCase().replace(/[^A-Z0-9-]/g, '').slice(0, 10);
+      const code = rawCode || name.replace(/[^A-Za-z]/g, '').slice(0, 3).toUpperCase() || `H${Math.floor(10 + Math.random() * 89)}`;
+      if (currentHubs.some((h) => h.code.toLowerCase() === code.toLowerCase())) {
+        skipped++;
+        continue;
+      }
+      const regionPreset = SOMALI_REGION_PRESETS.find((r) => r.region.toLowerCase() === region.toLowerCase());
+      const lat = Number(pick(raw, ['lat', 'latitude', 'Latitude'])) || regionPreset?.lat || 5.1521;
+      const lng = Number(pick(raw, ['lng', 'longitude', 'Longitude'])) || regionPreset?.lng || 46.1996;
+      const typeRaw = pick(raw, ['type', 'Type']).toLowerCase();
+      currentHubs.push({
+        id: `hub-${crypto.randomUUID().slice(0, 8)}`,
+        name,
+        region,
+        code,
+        type: typeRaw === 'port' || typeRaw === 'border' ? typeRaw : 'hub',
+        lat: Number(lat.toFixed(4)),
+        lng: Number(lng.toFixed(4)),
+        active: pick(raw, ['active', 'Active']).toLowerCase() !== 'false',
+      });
+      imported++;
+    }
+    db.settings = {
+      ...db.settings,
+      operatingHubs: currentHubs,
+      updatedAt: nowIso,
+    };
+  } else if (entity === 'users') {
+    if (!hasPermission(perms, 'management', 'users', 'import') && !hasPermission(perms, 'management', 'users', 'write')) {
+      res.status(403).json({ error: 'Permission denied to bulk import system users.' });
+      return;
+    }
+    for (const raw of rows) {
+      const usernameRaw = pick(raw, ['username', 'Username']).replace(/^@/, '').toLowerCase();
+      const email = pick(raw, ['email', 'Email']).toLowerCase();
+      const fullName = pick(raw, ['fullName', 'name', 'Full Name']);
+      if (!usernameRaw || !email || !fullName) {
+        skipped++;
+        continue;
+      }
+      if (db.users.some((u) => u.username.toLowerCase() === usernameRaw || u.email.toLowerCase() === email)) {
+        skipped++;
+        continue;
+      }
+      const roleHint = pick(raw, ['roleName', 'role', 'Role']);
+      const matchedRole =
+        db.roles.find((r) => r.name.toLowerCase() === roleHint.toLowerCase() || r.id === roleHint) ||
+        db.roles.find((r) => r.name === 'Driver') ||
+        db.roles[0];
+      if (!matchedRole) {
+        skipped++;
+        continue;
+      }
+      const rawPwd = pick(raw, ['tempPassword', 'password', 'Password']);
+      const created: SystemUser = {
+        id: `usr-${crypto.randomUUID().slice(0, 8)}`,
+        username: usernameRaw,
+        email,
+        fullName,
+        phone: pick(raw, ['phone', 'Phone']),
+        roleId: matchedRole.id,
+        roleName: matchedRole.name,
+        status: 'Active',
+        terminal: pick(raw, ['terminal', 'Terminal']),
+        region: pick(raw, ['region', 'Region']),
+        passwordHash: rawPwd && rawPwd.length >= 6 ? hashPassword(rawPwd) : '',
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      };
+      db.users.unshift(created);
+      imported++;
+    }
+  } else {
+    res.status(400).json({ error: `Unsupported bulk import entity: ${entity}` });
+    return;
+  }
+
+  appendHistoryAction(db, {
+    module: 'System',
+    action: 'BULK_CSV_IMPORT',
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    entityCode: entity.toUpperCase(),
+    summary: `Bulk imported ${imported} record(s) into ${entity} (${skipped} skipped).`,
+  });
+  appendAuditLog(db, {
+    actionType: 'CREATE',
+    status: 'Success',
+    actorId: user.id,
+    actorName: user.fullName,
+    actorRole: effectiveRole.name,
+    resource: `bulk-import/${entity}`,
+    summary: `Bulk CSV import into ${entity}: ${imported} imported, ${skipped} skipped.`,
+    ipAddress: getClientIp(req),
+    deviceInfo: getDeviceInfo(req),
+  });
+  saveDb(db);
+  res.json({ ok: true, entity, imported, skipped });
+});
+
 app.patch('/api/profile', requireAuth, (req: AuthedRequest, res) => {
   const db = loadDb();
   const { user } = req.auth!;
@@ -2646,8 +3159,15 @@ app.patch('/api/profile', requireAuth, (req: AuthedRequest, res) => {
   if (terminal !== undefined) dbUser.terminal = terminal.trim();
   if (region !== undefined) dbUser.region = region.trim();
   if (avatarUrl !== undefined) dbUser.avatarUrl = sanitizeAvatarUrl(avatarUrl);
-  if (newPassword && newPassword.length >= 8) {
+  if (typeof newPassword === 'string' && newPassword.trim().length > 0) {
+    if (newPassword.length < 8) {
+      res.status(400).json({ error: 'New password must be at least 8 characters.' });
+      return;
+    }
     dbUser.passwordHash = hashPassword(newPassword);
+    if (dbUser.roleId === 'role-super-admin') {
+      db.meta.bootstrapped = true;
+    }
   }
   dbUser.updatedAt = new Date().toISOString();
   saveDb(db);
@@ -2779,6 +3299,76 @@ app.post('/api/cloud/sync', requirePermission('settings', 'backups', 'write'), a
     saveDb(db);
   }
   res.json(result);
+});
+
+app.get('/api/cloud/snapshot', requireAuth, (req: AuthedRequest, res) => {
+  const { actualRole } = req.auth!;
+  if (actualRole.id !== 'role-super-admin') {
+    res.status(403).json({ error: 'Super Admin privileges are required to export full cloud snapshots.' });
+    return;
+  }
+  const db = loadDb();
+  res.json({
+    snapshot: buildWorkspaceSnapshotForClient(db),
+  });
+});
+
+app.post('/api/cloud/hydrate-client', async (req: AuthedRequest, res) => {
+  const authHeader = req.headers.authorization;
+  const bearerToken =
+    authHeader && authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const body = (req.body ?? {}) as {
+    snapshot?: Record<string, unknown>;
+    force?: boolean;
+    firebaseIdToken?: string;
+  };
+
+  const sessionCtx = resolveAuth(req);
+  const isSuperAdminSession = sessionCtx?.actualRole.id === 'role-super-admin';
+
+  let isVerifiedCloudOwner = false;
+  if (!isSuperAdminSession) {
+    const idTokenToCheck = body.firebaseIdToken?.trim() || bearerToken;
+    if (idTokenToCheck) {
+      const decoded = await verifyFirebaseAdminIdToken(idTokenToCheck);
+      if (decoded && decoded.emailVerified && decoded.email === 'meta.mainacount@gmail.com') {
+        isVerifiedCloudOwner = true;
+      }
+    }
+  }
+
+  if (!isSuperAdminSession && !isVerifiedCloudOwner) {
+    res.status(403).json({ error: 'Verified cloud administrator authorization required.' });
+    return;
+  }
+
+  if (!body.snapshot || typeof body.snapshot !== 'object') {
+    res.status(400).json({ error: 'Workspace snapshot payload is required.' });
+    return;
+  }
+
+  const db = loadDb();
+  const alreadyBootstrapped = isAdminBootstrapped(db);
+  if (alreadyBootstrapped && !body.force) {
+    res.json({
+      ok: true,
+      restored: false,
+      bootstrapped: true,
+      companyName: db.settings.companyName,
+    });
+    return;
+  }
+
+  const restored = applyClientWorkspaceSnapshot(db, body.snapshot);
+  if (restored) {
+    saveDbLocalOnly(db);
+  }
+  res.json({
+    ok: true,
+    restored,
+    bootstrapped: isAdminBootstrapped(db),
+    companyName: db.settings.companyName,
+  });
 });
 
 // ============================================================================

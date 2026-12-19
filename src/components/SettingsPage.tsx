@@ -9,8 +9,10 @@ import {
   CloudUpload,
   DatabaseBackup,
   Download,
+  FileText,
   Flag,
   Globe,
+  ImagePlus,
   KeyRound,
   Layers,
   Mail,
@@ -30,6 +32,7 @@ import {
   ShieldCheck,
   Sun,
   Trash2,
+  Upload,
   X,
   XCircle,
 } from 'lucide-react';
@@ -67,6 +70,12 @@ import {
   PageTabBar,
 } from './PageTabBar.tsx';
 import { PageToolbar, ToolbarSearch, ToolbarSelect } from './PageToolbar.tsx';
+import { ToolbarDataMenu } from './ToolbarDataMenu.tsx';
+import {
+  downloadTablePdf,
+  normalizeImageFileForPdf,
+} from '../lib/exports.ts';
+import type { WorkspaceSectionId } from '../lib/cloudBridge.ts';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
 interface CloudCollectionCounts {
@@ -126,6 +135,15 @@ interface SettingsPageProps {
   onSettingsUpdated: (settings: SystemSettings) => void;
   onUserUpdated?: (user: PublicSystemUser) => void;
   onDataChanged: () => void;
+  cloudUserEmail?: string | null;
+  cloudSyncing?: boolean;
+  cloudLastSyncedAt?: string | null;
+  cloudError?: string | null;
+  cloudBucketCounts?: Partial<Record<WorkspaceSectionId, number>>;
+  onConnectCloudGoogle?: () => Promise<void>;
+  onDisconnectCloudGoogle?: () => Promise<void>;
+  onSyncCloudNow?: () => Promise<void>;
+  onPullCloudNow?: () => Promise<void>;
 }
 
 type FeedbackState = {
@@ -185,6 +203,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onChangeSystemColor,
   onSettingsUpdated,
   onDataChanged,
+  cloudUserEmail,
+  cloudSyncing: externalCloudSyncing,
+  cloudLastSyncedAt,
+  cloudError,
+  cloudBucketCounts,
+  onConnectCloudGoogle,
+  onDisconnectCloudGoogle,
+  onSyncCloudNow,
+  onPullCloudNow,
 }) => {
   const { tr, tVal } = useTranslation();
   const canEditGeneral = hasPermission(permissions, 'settings', 'general', 'update');
@@ -198,6 +225,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [cloudStatus, setCloudStatus] = useState<CloudStatusResponse | null>(null);
   const [cloudLoading, setCloudLoading] = useState(false);
   const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [clientCloudBusy, setClientCloudBusy] = useState(false);
 
   const loadCloudStatus = useCallback(async () => {
     setCloudLoading(true);
@@ -269,6 +297,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [hubActive, setHubActive] = useState(true);
 
   const [busy, setBusy] = useState(false);
+  const [brandingBusy, setBrandingBusy] = useState<'header' | 'footer' | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState>(null);
 
   const operatingHubs = useMemo(
@@ -618,6 +647,98 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     });
   };
 
+  const handleUploadDocumentAsset = async (
+    slot: 'header' | 'footer',
+    file: File | undefined
+  ) => {
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) {
+      setFeedback({
+        tone: 'error',
+        text: tr('Image file is too large. Please choose an image under 8 MB.'),
+      });
+      return;
+    }
+    setBrandingBusy(slot);
+    setFeedback(null);
+    try {
+      const normalizedDataUrl = await normalizeImageFileForPdf(file, {
+        maxWidth: 1600,
+        maxHeight: 450,
+      });
+      const payload =
+        slot === 'header'
+          ? { exportHeaderImage: normalizedDataUrl }
+          : { exportFooterImage: normalizedDataUrl };
+      const res = await apiRequest<{ settings: SystemSettings }>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      onSettingsUpdated(res.settings);
+      setFeedback({
+        tone: 'success',
+        text:
+          slot === 'header'
+            ? tr('Document export header uploaded and applied to all reports.')
+            : tr('Document export footer uploaded and applied to all reports.'),
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Unable to upload image.'),
+      });
+    } finally {
+      setBrandingBusy(null);
+    }
+  };
+
+  const handleRemoveDocumentAsset = async (slot: 'header' | 'footer') => {
+    setBrandingBusy(slot);
+    setFeedback(null);
+    try {
+      const payload =
+        slot === 'header'
+          ? { exportHeaderImage: null }
+          : { exportFooterImage: null };
+      const res = await apiRequest<{ settings: SystemSettings }>('/api/settings', {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      });
+      onSettingsUpdated(res.settings);
+      setFeedback({
+        tone: 'success',
+        text:
+          slot === 'header'
+            ? tr('Custom document header removed. Default corporate letterhead restored.')
+            : tr('Custom document footer removed.'),
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Unable to remove image.'),
+      });
+    } finally {
+      setBrandingBusy(null);
+    }
+  };
+
+  const handleDownloadSampleTemplatePdf = () => {
+    downloadTablePdf({
+      fileName: `sahan-xamuul-sample-template-${new Date().toISOString().slice(0, 10)}.pdf`,
+      title: 'Official Document Template Sample',
+      subtitle: `${settings.companyName} Corridor Operations`,
+      companyName: settings.companyName,
+      headers: ['Code', 'City', 'Region', 'Hub Type', 'Status'],
+      rows: operatingHubs.slice(0, 8).map((h) => [
+        h.code,
+        h.name,
+        h.region,
+        h.type,
+        h.active !== false ? 'Active' : 'Paused',
+      ]),
+    });
+  };
+
   const workflowRules = [
     {
       title: tr('Load Publishing Gate'),
@@ -641,28 +762,44 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     },
   ];
 
+  const isClientCloudConnected = Boolean(cloudUserEmail);
+  const isAnyCloudConnected = isClientCloudConnected || Boolean(cloudStatus?.connected);
+  const isCloudBusy = cloudSyncing || Boolean(externalCloudSyncing) || clientCloudBusy;
+
   const cloudMetrics = [
-    { label: tr('Cloud Shipments'), path: '/shipments', value: cloudStatus?.counts.shipments ?? 0, local: cloudStatus?.localCounts.shipments ?? 0 },
-    { label: tr('Cloud Customers'), path: '/customers', value: cloudStatus?.counts.customers ?? 0, local: cloudStatus?.localCounts.customers ?? 0 },
-    { label: tr('Load Requests'), path: '/loadRequests', value: cloudStatus?.counts.loadRequests ?? 0, local: cloudStatus?.localCounts.loadRequests ?? 0 },
-    { label: tr('Cloud Vehicles'), path: '/vehicles', value: cloudStatus?.counts.vehicles ?? 0, local: cloudStatus?.localCounts.vehicles ?? 0 },
-    { label: tr('Verified ePODs'), path: '/epods', value: cloudStatus?.counts.epods ?? 0, local: cloudStatus?.localCounts.epods ?? 0 },
-    { label: tr('Warehouse SKUs'), path: '/inventory', value: cloudStatus?.counts.inventory ?? 0, local: cloudStatus?.localCounts.inventory ?? 0 },
-    { label: tr('Analytics KPIs'), path: '/analyticsSnapshots', value: cloudStatus?.counts.analyticsSnapshots ?? 0, local: cloudStatus?.localCounts.analyticsSnapshots ?? 0 },
-    { label: tr('Notifications'), path: '/notifications', value: cloudStatus?.counts.notifications ?? 0, local: cloudStatus?.localCounts.notifications ?? 0 },
-    { label: tr('Alert Rules'), path: '/alertRules', value: cloudStatus?.counts.alertRules ?? 0, local: cloudStatus?.localCounts.alertRules ?? 0 },
-    { label: tr('System Users'), path: '/users', value: cloudStatus?.counts.users ?? 0, local: cloudStatus?.localCounts.users ?? 0 },
-    { label: tr('RBAC Roles'), path: '/roles', value: cloudStatus?.counts.roles ?? 0, local: cloudStatus?.localCounts.roles ?? 0 },
-    { label: tr('Action History'), path: '/historyActions', value: cloudStatus?.counts.historyActions ?? 0, local: cloudStatus?.localCounts.historyActions ?? 0 },
-    { label: tr('Audit Logs'), path: '/auditLogs', value: cloudStatus?.counts.auditLogs ?? 0, local: cloudStatus?.localCounts.auditLogs ?? 0 },
-    { label: tr('Org Settings'), path: '/organizations', value: cloudStatus?.counts.organizations ?? 0, local: cloudStatus?.localCounts.organizations ?? 0 },
-    { label: tr('Cloud Backups'), path: '/backups', value: cloudStatus?.counts.backups ?? 0, local: cloudStatus?.localCounts.backups ?? 0 },
+    { label: tr('Cloud Shipments'), path: '/shipments', value: isClientCloudConnected ? (cloudBucketCounts?.shipments ?? cloudStatus?.localCounts.shipments ?? 0) : (cloudStatus?.counts.shipments ?? 0), local: cloudStatus?.localCounts.shipments ?? 0 },
+    { label: tr('Cloud Customers'), path: '/customers', value: isClientCloudConnected ? (cloudBucketCounts?.customers ?? cloudStatus?.localCounts.customers ?? 0) : (cloudStatus?.counts.customers ?? 0), local: cloudStatus?.localCounts.customers ?? 0 },
+    { label: tr('Load Requests'), path: '/loadRequests', value: isClientCloudConnected ? (cloudBucketCounts?.loadRequests ?? cloudStatus?.localCounts.loadRequests ?? 0) : (cloudStatus?.counts.loadRequests ?? 0), local: cloudStatus?.localCounts.loadRequests ?? 0 },
+    { label: tr('Cloud Vehicles'), path: '/vehicles', value: isClientCloudConnected ? (cloudBucketCounts?.vehicles ?? cloudStatus?.localCounts.vehicles ?? 0) : (cloudStatus?.counts.vehicles ?? 0), local: cloudStatus?.localCounts.vehicles ?? 0 },
+    { label: tr('Verified ePODs'), path: '/epods', value: isClientCloudConnected ? (cloudBucketCounts?.epods ?? cloudStatus?.localCounts.epods ?? 0) : (cloudStatus?.counts.epods ?? 0), local: cloudStatus?.localCounts.epods ?? 0 },
+    { label: tr('Warehouse SKUs'), path: '/inventory', value: isClientCloudConnected ? (cloudBucketCounts?.inventory ?? cloudStatus?.localCounts.inventory ?? 0) : (cloudStatus?.counts.inventory ?? 0), local: cloudStatus?.localCounts.inventory ?? 0 },
+    { label: tr('Analytics KPIs'), path: '/analyticsSnapshots', value: isClientCloudConnected ? 1 : (cloudStatus?.counts.analyticsSnapshots ?? 0), local: cloudStatus?.localCounts.analyticsSnapshots ?? 0 },
+    { label: tr('Notifications'), path: '/notifications', value: isClientCloudConnected ? (cloudBucketCounts?.notifications ?? cloudStatus?.localCounts.notifications ?? 0) : (cloudStatus?.counts.notifications ?? 0), local: cloudStatus?.localCounts.notifications ?? 0 },
+    { label: tr('Alert Rules'), path: '/alertRules', value: isClientCloudConnected ? (cloudBucketCounts?.alertRules ?? cloudStatus?.localCounts.alertRules ?? 0) : (cloudStatus?.counts.alertRules ?? 0), local: cloudStatus?.localCounts.alertRules ?? 0 },
+    { label: tr('System Users'), path: '/users', value: isClientCloudConnected ? (cloudBucketCounts?.users ?? cloudStatus?.localCounts.users ?? 0) : (cloudStatus?.counts.users ?? 0), local: cloudStatus?.localCounts.users ?? 0 },
+    { label: tr('RBAC Roles'), path: '/roles', value: isClientCloudConnected ? (cloudBucketCounts?.roles ?? cloudStatus?.localCounts.roles ?? 0) : (cloudStatus?.counts.roles ?? 0), local: cloudStatus?.localCounts.roles ?? 0 },
+    { label: tr('Action History'), path: '/historyActions', value: isClientCloudConnected ? (cloudBucketCounts?.historyActions ?? cloudStatus?.localCounts.historyActions ?? 0) : (cloudStatus?.counts.historyActions ?? 0), local: cloudStatus?.localCounts.historyActions ?? 0 },
+    { label: tr('Audit Logs'), path: '/auditLogs', value: isClientCloudConnected ? (cloudBucketCounts?.auditLogs ?? cloudStatus?.localCounts.auditLogs ?? 0) : (cloudStatus?.counts.auditLogs ?? 0), local: cloudStatus?.localCounts.auditLogs ?? 0 },
+    { label: tr('Org Settings'), path: '/organizations', value: isClientCloudConnected ? (cloudBucketCounts?.settings ?? 1) : (cloudStatus?.counts.organizations ?? 0), local: cloudStatus?.localCounts.organizations ?? 0 },
+    { label: tr('Cloud Backups'), path: '/backups', value: isClientCloudConnected ? (cloudBucketCounts?.backups ?? cloudStatus?.localCounts.backups ?? 0) : (cloudStatus?.counts.backups ?? 0), local: cloudStatus?.localCounts.backups ?? 0 },
   ];
 
   const handleServerCloudSync = async () => {
     setCloudSyncing(true);
     setFeedback(null);
     try {
+      if (isClientCloudConnected && onSyncCloudNow) {
+        await onSyncCloudNow();
+        setFeedback({
+          tone: 'success',
+          text: tr(
+            'Synced all workspace collections to Cloud Firestore ({0}).',
+            cloudStatus?.databaseId || 'sahan-xamuul-tracking-system'
+          ),
+        });
+        return;
+      }
+
       const res = await apiRequest<CloudSyncResponse>('/api/cloud/sync', {
         method: 'POST',
       });
@@ -689,6 +826,61 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       });
     } finally {
       setCloudSyncing(false);
+    }
+  };
+
+  const handleConnectGoogleClick = async () => {
+    if (!onConnectCloudGoogle) return;
+    setClientCloudBusy(true);
+    setFeedback(null);
+    try {
+      await onConnectCloudGoogle();
+      setFeedback({
+        tone: 'success',
+        text: tr('Connected Google account to Cloud Firestore database.'),
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Google sign-in failed.'),
+      });
+    } finally {
+      setClientCloudBusy(false);
+    }
+  };
+
+  const handleDisconnectGoogleClick = async () => {
+    if (!onDisconnectCloudGoogle) return;
+    setClientCloudBusy(true);
+    setFeedback(null);
+    try {
+      await onDisconnectCloudGoogle();
+      setFeedback({
+        tone: 'success',
+        text: tr('Disconnected Google / Firebase Auth session.'),
+      });
+    } finally {
+      setClientCloudBusy(false);
+    }
+  };
+
+  const handlePullCloudClick = async () => {
+    if (!onPullCloudNow) return;
+    setClientCloudBusy(true);
+    setFeedback(null);
+    try {
+      await onPullCloudNow();
+      setFeedback({
+        tone: 'success',
+        text: tr('Restored latest workspace state from Cloud Firestore.'),
+      });
+    } catch (err) {
+      setFeedback({
+        tone: 'error',
+        text: err instanceof Error ? err.message : tr('Restore failed.'),
+      });
+    } finally {
+      setClientCloudBusy(false);
     }
   };
 
@@ -738,7 +930,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       <PageTabBar
         icon={Settings}
         title={tr('Platform Settings & Cloud Backups')}
-        subtitle={tr('Configure organization identity, appearance, corridor workflow rules, profile security, and encrypted backups.')}
+        subtitle={tr('Configure organization identity, document header & footer, appearance, corridor workflow rules, and encrypted backups.')}
         tabs={[
           { id: 'company', label: tr('Company & Workflow'), icon: Building2 },
           {
@@ -801,6 +993,83 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
               </button>
             )}
           </>
+        }
+        toolbarActions={
+          <ToolbarDataMenu
+            exportConfig={
+              activeTab === 'regions_cities'
+                ? {
+                    fileNameBase: 'sahan-xamuul-regions-cities',
+                    pdfTitle: 'Operating Regions & Shipping Cities',
+                    companyName: settings.companyName,
+                    headers: ['Code', 'City Name', 'Region (Gobol)', 'Type', 'Latitude', 'Longitude', 'Status'],
+                    rows: filteredHubs.map((h) => [
+                      h.code,
+                      h.name,
+                      h.region,
+                      h.type,
+                      h.lat,
+                      h.lng,
+                      h.active !== false ? 'Active' : 'Paused',
+                    ]),
+                  }
+                : activeTab === 'cloud_backups'
+                ? {
+                    fileNameBase: 'sahan-xamuul-backups',
+                    pdfTitle: 'Encrypted Database Backups Ledger',
+                    companyName: settings.companyName,
+                    headers: ['Backup ID', 'File Name', 'Trigger', 'Created By', 'Created At', 'Size (KB)', 'Encrypted'],
+                    rows: filteredBackups.map((b) => [
+                      b.id,
+                      b.fileName,
+                      b.trigger,
+                      b.createdBy,
+                      new Date(b.createdAt).toLocaleString(locale),
+                      Math.round(b.sizeBytes / 1024),
+                      b.encrypted ? 'Yes' : 'No',
+                    ]),
+                  }
+                : {
+                    fileNameBase: 'sahan-xamuul-system-settings',
+                    pdfTitle: 'Platform Company & Workflow Configuration',
+                    companyName: settings.companyName,
+                    headers: ['Setting', 'Value'],
+                    rows: [
+                      ['Company Name', settings.companyName],
+                      ['Hotline Phone', settings.hotlinePhone],
+                      ['Support Email', settings.supportEmail],
+                      ['Headquarters City', settings.headquartersCity],
+                      ['Default Language', settings.defaultLocale],
+                      ['Currency', settings.currency],
+                      ['Require Admin Load Approval', settings.requireAdminApprovalForLoads ? 'Enabled' : 'Disabled'],
+                      ['Only Idle Vehicles Bid', settings.onlyIdleVehiclesCanApply ? 'Enabled' : 'Disabled'],
+                      ['Auto-Dispatch on Bid Accept', settings.autoDispatchShipmentOnAccept ? 'Enabled' : 'Disabled'],
+                      ['Operating Cities Count', operatingHubs.length],
+                    ],
+                  }
+            }
+            importConfig={
+              activeTab === 'regions_cities' &&
+              (canEditGeneral || hasPermission(permissions, 'settings', 'general', 'import'))
+                ? {
+                    entityLabel: tr('Operating Cities & Hubs'),
+                    templateFileName: 'sahan-regions-cities-template.csv',
+                    templateHeaders: ['name', 'region', 'code', 'type', 'lat', 'lng', 'active'],
+                    templateSampleRows: [
+                      ['Afgooye', 'Shabeellaha Hoose', 'AFG', 'hub', 2.1419, 45.1211, 'true'],
+                    ],
+                    onImportRows: async (records) => {
+                      const res = await apiRequest<{ imported: number; skipped: number; ok?: boolean }>(
+                        '/api/bulk-import/hubs',
+                        { method: 'POST', body: JSON.stringify({ rows: records }) }
+                      );
+                      onDataChanged();
+                      return res;
+                    },
+                  }
+                : undefined
+            }
+          />
         }
       />
 
@@ -1092,7 +1361,262 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
           <div className="border-t border-slate-200/80 dark:border-slate-800/80" />
 
-          {/* Section C: Corridor Workflow & Automation Policies */}
+          {/* Section C: Document Export Header & Footer (Institution Letterhead) */}
+          <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
+            <div className="xl:col-span-4 space-y-2">
+              <div className="flex items-center gap-2">
+                <FileText className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {tr('Document Export Header & Footer')}
+                </h3>
+              </div>
+              <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                {tr(
+                  'Upload your institution letterhead header and footer images. Every PDF report and document preview exported across all pages will automatically apply this template.'
+                )}
+              </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={handleDownloadSampleTemplatePdf}
+                  className="h-8 inline-flex items-center gap-1.5 rounded-lg border border-[#0F4C81]/30 dark:border-sky-500/35 bg-white dark:bg-slate-900 px-3 text-[11px] font-semibold text-[#0F4C81] dark:text-sky-400 hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/25 transition-colors cursor-pointer"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>{tr('Test Export Template (.pdf)')}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="xl:col-span-8 rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs overflow-hidden divide-y divide-slate-200/80 dark:divide-slate-800/80">
+              {/* Upload Header & Footer Slots */}
+              <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x rtl:md:divide-x-reverse divide-slate-200/80 dark:divide-slate-800/80">
+                {/* Header Upload Card */}
+                <div className="p-4 sm:p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {tr('Institution Header Image')}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {tr('Displayed at the top of every exported PDF page.')}
+                      </p>
+                    </div>
+                    {settings.exportHeaderImage && canEditGeneral && (
+                      <button
+                        type="button"
+                        disabled={brandingBusy !== null}
+                        onClick={() => void handleRemoveDocumentAsset('header')}
+                        className="h-7 inline-flex items-center gap-1 rounded-md border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 px-2 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>{tr('Remove')}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="h-24 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/50 flex items-center justify-center p-2 overflow-hidden">
+                    {settings.exportHeaderImage ? (
+                      <img
+                        src={settings.exportHeaderImage}
+                        alt={tr('Institution Document Header')}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    ) : (
+                      <div className="text-center text-slate-400 dark:text-slate-500">
+                        <ImagePlus className="h-5 w-5 mx-auto mb-1" />
+                        <p className="text-[11px]">{tr('No custom header uploaded')}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                      {tr('PNG, JPG, WebP or SVG · Recommended 1600×260 px')}
+                    </span>
+                    {canEditGeneral && (
+                      <label className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] hover:bg-[#0C3D68] px-3 text-[11px] font-semibold text-white transition-colors cursor-pointer">
+                        <Upload className="h-3 w-3" />
+                        <span>
+                          {brandingBusy === 'header'
+                            ? tr('Uploading...')
+                            : settings.exportHeaderImage
+                              ? tr('Replace Header')
+                              : tr('Upload Header')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="hidden"
+                          disabled={brandingBusy !== null}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleUploadDocumentAsset('header', file);
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+
+                {/* Footer Upload Card */}
+                <div className="p-4 sm:p-5 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">
+                        {tr('Institution Footer Image')}
+                      </p>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                        {tr('Displayed at the bottom of every exported PDF page.')}
+                      </p>
+                    </div>
+                    {settings.exportFooterImage && canEditGeneral && (
+                      <button
+                        type="button"
+                        disabled={brandingBusy !== null}
+                        onClick={() => void handleRemoveDocumentAsset('footer')}
+                        className="h-7 inline-flex items-center gap-1 rounded-md border border-rose-200 dark:border-rose-900 bg-rose-50/70 dark:bg-rose-950/30 px-2 text-[11px] font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/50 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>{tr('Remove')}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="h-24 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/50 flex items-center justify-center p-2 overflow-hidden">
+                    {settings.exportFooterImage ? (
+                      <img
+                        src={settings.exportFooterImage}
+                        alt={tr('Institution Document Footer')}
+                        className="max-h-full max-w-full object-contain"
+                      />
+                    ) : (
+                      <div className="text-center text-slate-400 dark:text-slate-500">
+                        <ImagePlus className="h-5 w-5 mx-auto mb-1" />
+                        <p className="text-[11px]">{tr('No custom footer uploaded')}</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] text-slate-400 dark:text-slate-500">
+                      {tr('PNG, JPG, WebP or SVG · Recommended 1600×180 px')}
+                    </span>
+                    {canEditGeneral && (
+                      <label className="h-8 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] hover:bg-[#0C3D68] px-3 text-[11px] font-semibold text-white transition-colors cursor-pointer">
+                        <Upload className="h-3 w-3" />
+                        <span>
+                          {brandingBusy === 'footer'
+                            ? tr('Uploading...')
+                            : settings.exportFooterImage
+                              ? tr('Replace Footer')
+                              : tr('Upload Footer')}
+                        </span>
+                        <input
+                          type="file"
+                          accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                          className="hidden"
+                          disabled={brandingBusy !== null}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            void handleUploadDocumentAsset('footer', file);
+                          }}
+                        />
+                      </label>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Responsive Letterhead Template Preview */}
+              <div className="p-4 sm:p-5 bg-slate-50/70 dark:bg-slate-950/40 space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+                    {tr('Live Document Export Preview')}
+                  </span>
+                  <span className="text-[10px] font-mono text-slate-500 dark:text-slate-400">
+                    {settings.exportHeaderImage || settings.exportFooterImage
+                      ? tr('Custom Institution Letterhead Active')
+                      : tr('Default Corporate Letterhead')}
+                  </span>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-white text-slate-900 shadow-xs overflow-hidden">
+                  {settings.exportHeaderImage ? (
+                    <div className="p-3 border-b border-slate-200 space-y-2">
+                      <div className="flex justify-center">
+                        <img
+                          src={settings.exportHeaderImage}
+                          alt={tr('Institution Document Header')}
+                          className="w-full max-h-24 object-contain"
+                        />
+                      </div>
+                      <div className="rounded-md border border-slate-200 border-s-4 border-s-[#0F4C81] bg-slate-50 px-3 py-1.5 flex items-center justify-between text-[10px]">
+                        <span className="font-bold text-slate-900">
+                          {tr('Active Shipments & Corridor Report')}
+                        </span>
+                        <span className="font-mono text-slate-500">
+                          {new Date().toLocaleDateString()}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="border-b border-slate-200">
+                      <div className="h-1 bg-[#0B2239]" />
+                      <div className="bg-[#0F4C81] text-white px-3.5 py-2 flex items-center justify-between gap-2">
+                        <span className="font-display text-xs font-bold truncate">
+                          {settings.companyName}
+                        </span>
+                        <span className="font-mono text-[10px] text-sky-100 truncate">
+                          {settings.headquartersCity}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="px-3.5 py-2.5">
+                    <div className="grid grid-cols-4 gap-2 text-[10px] font-semibold text-white bg-[#0F4C81] rounded-t px-2.5 py-1">
+                      <span>{tr('Code')}</span>
+                      <span>{tr('Corridor')}</span>
+                      <span>{tr('Status')}</span>
+                      <span className="text-end">{tr('Amount')}</span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-2 text-[10px] text-slate-600 border-x border-b border-slate-200 rounded-b px-2.5 py-1.5">
+                      <span className="font-mono">SOM-4810</span>
+                      <span>Muqdisho → Hargeysa</span>
+                      <span>In Transit</span>
+                      <span className="text-end font-mono">$1,450</span>
+                    </div>
+                  </div>
+
+                  <div className="px-3.5 py-2 border-t border-slate-200 bg-slate-50/70 space-y-1.5">
+                    <div className="flex items-center justify-between text-[9px] text-slate-500">
+                      <span className="truncate">
+                        {[settings.companyName, settings.hotlinePhone, settings.supportEmail]
+                          .filter(Boolean)
+                          .join(' | ')}
+                      </span>
+                      <span className="font-mono font-semibold shrink-0">{tr('Page 1 of 1')}</span>
+                    </div>
+                    {settings.exportFooterImage && (
+                      <div className="flex justify-center">
+                        <img
+                          src={settings.exportFooterImage}
+                          alt={tr('Institution Document Footer')}
+                          className="w-full max-h-24 object-contain"
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <div className="border-t border-slate-200/80 dark:border-slate-800/80" />
+
+          {/* Section D: Corridor Workflow & Automation Policies */}
           <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
             <div className="xl:col-span-4 space-y-1.5">
               <div className="flex items-center gap-2">
@@ -1772,21 +2296,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       {/* TAB 4: FIREBASE CLOUD SYNC & DISASTER RECOVERY BACKUPS */}
       {activeTab === 'cloud_backups' && (
         <div className="space-y-6">
-          {/* Section A: Direct Server-Side Cloud Firestore Sync (No Google Auth Required) */}
+          {/* Section A: Cloud Firestore Sync (Client Google Bridge + Server Mirror) */}
           <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
             <div className="xl:col-span-4 space-y-1.5">
               <div className="flex items-center gap-2">
                 <Cloud className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
                 <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  {tr('Direct Cloud Firestore Database')}
+                  {tr('Firebase Cloud Firestore Sync')}
                 </h3>
               </div>
               <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                {tr('Automatically mirrors all 9 platform pages into 15 dedicated Cloud Firestore collections directly from the backend—no Google sign-in required.')}
+                {tr('Automatically mirrors all 9 platform pages—shipments, customers, loads, fleet, ePODs, inventory, analytics, alerts, roles, history, audits, and settings—to Cloud Firestore.')}
               </p>
               <div dir="ltr" className="pt-1 font-mono text-[11px] text-slate-400 dark:text-slate-500 space-y-0.5 break-all text-start">
                 <div>{tr('Project:')} {cloudStatus?.projectId || 'truck-dispatch-system-c0f8e'}</div>
-                <div>{tr('Database:')} {cloudStatus?.databaseId || 'sahan-xamuul-trucking-system'}</div>
+                <div>{tr('Database:')} {cloudStatus?.databaseId || 'sahan-xamuul-tracking-system'}</div>
               </div>
             </div>
 
@@ -1795,23 +2319,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <div className="min-w-0 space-y-1">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-[13px] font-semibold text-slate-900 dark:text-slate-100">
-                      {cloudStatus?.connected
-                        ? tr('Server-Side Firestore Sync Connected')
-                        : cloudStatus?.permissionDenied
-                          ? tr('Firestore IAM Access Required')
+                      {isClientCloudConnected
+                        ? tr('Google Cloud Session Connected')
+                        : cloudStatus?.connected
+                          ? tr('Server-Side Firestore Sync Connected')
                           : cloudLoading
                             ? tr('Checking Cloud Firestore...')
-                            : tr('Cloud Firestore Standby')}
+                            : tr('Cloud Sync Disconnected')}
                     </span>
-                    {cloudStatus?.connected ? (
+                    {isAnyCloudConnected ? (
                       <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                         <CheckCircle2 className="h-3.5 w-3.5" />
                         <span>{tr('Active')}</span>
-                      </span>
-                    ) : cloudStatus?.permissionDenied ? (
-                      <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-amber-700 dark:text-amber-400">
-                        <AlertCircle className="h-3.5 w-3.5" />
-                        <span>{tr('IAM Setup Needed')}</span>
                       </span>
                     ) : (
                       <span className="text-[11px] font-medium text-slate-400 dark:text-slate-500">
@@ -1820,46 +2339,88 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     )}
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    {cloudStatus?.connected ? (
+                    {isClientCloudConnected ? (
+                      <>
+                        {tr('Signed in as')}{' '}
+                        <span dir="ltr" className="font-mono font-semibold text-slate-700 dark:text-slate-200">
+                          {cloudUserEmail}
+                        </span>
+                        {cloudLastSyncedAt
+                          ? tr(' · Last synced {0}', new Date(cloudLastSyncedAt).toLocaleTimeString(locale))
+                          : tr(' · Ready to push workspace')}
+                      </>
+                    ) : cloudStatus?.connected ? (
                       cloudStatus.lastSyncedAt
                         ? tr('Automatic server mirroring active · Last synced {0}', new Date(cloudStatus.lastSyncedAt).toLocaleTimeString(locale))
                         : tr('Automatic server mirroring active across all 15 collections.')
-                    ) : cloudStatus?.permissionDenied ? (
-                      tr('Grant the roles/datastore.user IAM role on project {0} to enable direct server writes.', cloudStatus.projectId)
                     ) : (
-                      tr('Backend saves every page directly to its own Firestore collection without Google Auth.')
+                      tr('Connect a Google account to enable real-time Cloud Firestore mirroring.')
                     )}
                   </p>
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    disabled={cloudLoading || cloudSyncing}
-                    onClick={() => void loadCloudStatus()}
-                    className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
-                    <span>{tr('Refresh')}</span>
-                  </button>
-                  {canBackupsWrite && (
+                  {!isClientCloudConnected && onConnectCloudGoogle && (
                     <button
                       type="button"
-                      disabled={cloudSyncing}
+                      disabled={isCloudBusy}
+                      onClick={() => void handleConnectGoogleClick()}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-3.5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <Cloud className="h-3.5 w-3.5" />
+                      <span>{tr('Connect Google Account')}</span>
+                    </button>
+                  )}
+                  {isClientCloudConnected && canBackupsWrite && (
+                    <button
+                      type="button"
+                      disabled={isCloudBusy}
                       onClick={() => void handleServerCloudSync()}
                       className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] px-3.5 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                     >
                       <CloudUpload className="h-3.5 w-3.5" />
-                      <span>{cloudSyncing ? tr('Syncing...') : tr('Sync All Collections')}</span>
+                      <span>{isCloudBusy ? tr('Syncing...') : tr('Sync All Collections')}</span>
+                    </button>
+                  )}
+                  {isClientCloudConnected && onPullCloudNow && (
+                    <button
+                      type="button"
+                      disabled={isCloudBusy}
+                      onClick={() => void handlePullCloudClick()}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>{tr('Restore from Cloud')}</span>
+                    </button>
+                  )}
+                  {isClientCloudConnected && onDisconnectCloudGoogle && (
+                    <button
+                      type="button"
+                      disabled={isCloudBusy}
+                      onClick={() => void handleDisconnectGoogleClick()}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <span>{tr('Disconnect')}</span>
+                    </button>
+                  )}
+                  {!isClientCloudConnected && (
+                    <button
+                      type="button"
+                      disabled={cloudLoading || isCloudBusy}
+                      onClick={() => void loadCloudStatus()}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${cloudLoading ? 'animate-spin' : ''}`} />
+                      <span>{tr('Refresh')}</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              {cloudStatus?.error && !cloudStatus.connected && (
+              {cloudError && (
                 <div className="mx-5 mb-4 rounded-lg border border-amber-300/80 dark:border-amber-800/70 bg-amber-50/80 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-2">
                   <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  <span>{cloudStatus.error}</span>
+                  <span>{cloudError}</span>
                 </div>
               )}
 
@@ -1874,7 +2435,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </p>
                     <div className="mt-1 flex items-baseline justify-between gap-1.5">
                       <p dir="ltr" className="font-mono text-base font-semibold tabular-nums text-slate-900 dark:text-slate-100 text-start">
-                        {cloudStatus?.connected ? metric.value : metric.local}
+                        {isAnyCloudConnected ? metric.value : metric.local}
                       </p>
                       <span dir="ltr" className="font-mono text-[10px] text-slate-400 dark:text-slate-500 truncate">
                         {metric.path}
