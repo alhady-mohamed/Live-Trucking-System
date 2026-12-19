@@ -159,10 +159,18 @@ function loadFirebaseConfig(): { projectId: string; databaseId: string; configur
   if (cachedConfig) return cachedConfig;
 
   let fileConfig: FirebaseAppletConfig = {};
-  const candidatePaths = [
+  const candidatePaths: string[] = [
     path.resolve(process.cwd(), 'firebase-applet-config.json'),
-    path.resolve(import.meta.dirname, '..', 'firebase-applet-config.json'),
   ];
+  const metaDir =
+    typeof import.meta !== 'undefined' && typeof import.meta.dirname === 'string'
+      ? import.meta.dirname
+      : typeof __dirname === 'string'
+        ? __dirname
+        : '';
+  if (metaDir) {
+    candidatePaths.push(path.resolve(metaDir, '..', 'firebase-applet-config.json'));
+  }
   for (const configPath of candidatePaths) {
     if (fs.existsSync(configPath)) {
       try {
@@ -232,6 +240,9 @@ export async function verifyFirebaseAdminIdToken(
 function getAdminFirestore(): Firestore | null {
   if (cachedFirestore) return cachedFirestore;
   const cfg = loadFirebaseConfig();
+  if (process.env.VERCEL && !resolveAdminCredential(cfg.projectId)) {
+    return null;
+  }
   const app = ensureAdminApp();
   if (!cfg.configured || !app) return null;
 
@@ -817,15 +828,14 @@ export async function syncUserCredentialsFromFirestore(
   db: LogisticsDatabase,
   options?: { skipRemoteProfileOverride?: boolean }
 ): Promise<{ updated: boolean; resetUsernames: string[] }> {
-  const firestore = getAdminFirestore();
-  if (!firestore) {
-    return { updated: false, resetUsernames: [] };
-  }
-
   let updated = false;
   const resetUsernames: string[] = [];
 
   try {
+    const firestore = getAdminFirestore();
+    if (!firestore) {
+      return { updated: false, resetUsernames: [] };
+    }
     const snap = await firestore.collection('users').get();
     const nowIso = new Date().toISOString();
     const validStatuses = new Set(['Active', 'Locked', 'Disabled']);
@@ -1557,8 +1567,15 @@ export async function flushFirestoreSync(): Promise<void> {
 }
 
 export function scheduleFirestoreSync(db: LogisticsDatabase): void {
-  const cfg = loadFirebaseConfig();
-  if (!cfg.configured) return;
+  try {
+    const cfg = loadFirebaseConfig();
+    if (!cfg.configured) return;
+    if (process.env.VERCEL && !resolveAdminCredential(cfg.projectId)) {
+      return;
+    }
+  } catch {
+    return;
+  }
 
   pendingDbForSync = db;
   // On Vercel serverless, flushing is awaited before sending the HTTP response via middleware.

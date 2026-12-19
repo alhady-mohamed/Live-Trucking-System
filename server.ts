@@ -127,7 +127,11 @@ async function ensureFirestoreHydrated(): Promise<void> {
 }
 
 app.use('/api', async (_req, res, next) => {
-  await ensureFirestoreHydrated();
+  try {
+    await ensureFirestoreHydrated();
+  } catch {
+    // Non-blocking fallback to local datastore
+  }
   if (!process.env.VERCEL) {
     next();
     return;
@@ -394,7 +398,8 @@ app.post('/api/auth/bootstrap-admin', (req, res) => {
   });
 });
 
-app.post('/api/auth/login', async (req, res) => {
+app.post('/api/auth/login', async (req, res, next) => {
+  try {
   const db = loadDb();
   const { identifier, password } = req.body as { identifier?: string; password?: string };
   if (
@@ -408,22 +413,26 @@ app.post('/api/auth/login', async (req, res) => {
   }
 
   // Pull any credential changes or one-time passwordReset entered in Firebase Console
-  const syncedCreds = await syncUserCredentialsFromFirestore(db);
-  if (syncedCreds.updated) {
-    for (const resetUser of syncedCreds.resetUsernames) {
-      appendAuditLog(db, {
-        actionType: 'SYSTEM',
-        status: 'Warning',
-        actorId: 'firestore-console',
-        actorName: 'Firebase Console Admin',
-        actorRole: 'Super Admin',
-        resource: `users/${resetUser}`,
-        summary: `Applied one-time password recovery from Firestore Console for @${resetUser} and hashed credentials.`,
-        ipAddress: getClientIp(req),
-        deviceInfo: getDeviceInfo(req),
-      });
+  try {
+    const syncedCreds = await syncUserCredentialsFromFirestore(db);
+    if (syncedCreds.updated) {
+      for (const resetUser of syncedCreds.resetUsernames) {
+        appendAuditLog(db, {
+          actionType: 'SYSTEM',
+          status: 'Warning',
+          actorId: 'firestore-console',
+          actorName: 'Firebase Console Admin',
+          actorRole: 'Super Admin',
+          resource: `users/${resetUser}`,
+          summary: `Applied one-time password recovery from Firestore Console for @${resetUser} and hashed credentials.`,
+          ipAddress: getClientIp(req),
+          deviceInfo: getDeviceInfo(req),
+        });
+      }
+      saveDb(db);
     }
-    saveDb(db);
+  } catch {
+    // Continue with local datastore authentication if remote sync is unavailable
   }
 
   const cleanId = identifier.trim().replace(/^@/, '').toLowerCase();
@@ -514,6 +523,9 @@ app.post('/api/auth/login', async (req, res) => {
     roles: db.roles,
     settings: db.settings,
   });
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.get('/api/auth/me', requireAuth, (req: AuthedRequest, res) => {
@@ -3374,6 +3386,13 @@ app.post('/api/cloud/hydrate-client', async (req: AuthedRequest, res) => {
     bootstrapped: isAdminBootstrapped(db),
     companyName: db.settings.companyName,
   });
+});
+
+app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message = err instanceof Error ? err.message : 'Internal server error.';
+  if (!res.headersSent) {
+    res.status(500).json({ error: message || 'Internal server error.' });
+  }
 });
 
 // ============================================================================
