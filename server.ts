@@ -2117,6 +2117,10 @@ app.post('/api/management/users', requirePermission('management', 'users', 'writ
     return;
   }
   const nowIso = new Date().toISOString();
+  const initialStatus =
+    body.status && ['Active', 'Locked', 'Disabled'].includes(body.status)
+      ? body.status
+      : 'Active';
   const created: SystemUser = {
     id: `usr-${crypto.randomUUID().slice(0, 8)}`,
     username: cleanUser,
@@ -2125,7 +2129,7 @@ app.post('/api/management/users', requirePermission('management', 'users', 'writ
     phone: body.phone?.trim() || '',
     roleId: role.id,
     roleName: role.name,
-    status: 'Active',
+    status: initialStatus,
     linkedDriverId: body.linkedDriverId || undefined,
     terminal: body.terminal?.trim() || '',
     region: body.region?.trim() || '',

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   AtSign,
+  Ban,
   Camera,
   Check,
   CheckCircle2,
@@ -29,6 +30,8 @@ import {
   Truck,
   Unlock,
   Upload,
+  User,
+  UserCheck,
   UserPlus,
   Users,
   X,
@@ -117,6 +120,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
   const [uRegion, setURegion] = useState('Banaadir');
   const [uLinkedDriver, setULinkedDriver] = useState('');
   const [uPassword, setUPassword] = useState('');
+  const [uStatus, setUStatus] = useState<PublicSystemUser['status']>('Active');
   const [uAvatarUrl, setUAvatarUrl] = useState('');
   const [avatarBusy, setAvatarBusy] = useState(false);
   const [showUPassword, setShowUPassword] = useState(false);
@@ -477,6 +481,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     setURegion('Banaadir');
     setULinkedDriver('');
     setUPassword('');
+    setUStatus('Active');
     setUAvatarUrl('');
     setShowUPassword(false);
     setUserFormError(null);
@@ -494,6 +499,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     setURegion(u.region || '');
     setULinkedDriver(u.linkedDriverId || '');
     setUPassword('');
+    setUStatus(u.status);
     setUAvatarUrl(u.avatarUrl || '');
     setShowUPassword(false);
     setUserFormError(null);
@@ -559,6 +565,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
             roleId: uRoleId,
             terminal: uTerminal.trim(),
             region: uRegion.trim(),
+            status: uStatus,
             avatarUrl: uAvatarUrl,
             linkedDriverId: uLinkedDriver || undefined,
             password: uPassword || undefined,
@@ -576,6 +583,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
             roleId: uRoleId,
             terminal: uTerminal.trim(),
             region: uRegion.trim(),
+            status: uStatus,
             avatarUrl: uAvatarUrl || undefined,
             linkedDriverId: uLinkedDriver || undefined,
             password: uPassword || undefined,
@@ -2425,32 +2433,34 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
         onClose={() => setShowUserForm(false)}
         title={
           editingUser
-            ? tr('Edit Operator @{0}', editingUser.username)
+            ? tr('Modify Personnel Record')
             : tr('Provision New System User')
         }
-        subtitle={tr('Configure operator identity, RBAC role permissions, terminal hub, and credentials.')}
-        icon={editingUser ? <Pencil className="h-4 w-4" /> : <UserPlus className="h-4 w-4" />}
-        size="lg"
+        size="xl"
       >
         {(() => {
           const selectedPreset = roles.find((r) => r.id === uRoleId);
-          const selectedPowerCount = selectedPreset
-            ? countGrantedPermissions(selectedPreset.permissions)
-            : 0;
+          const cleanPreviewHandle = (uUsername || 'username').trim().replace(/^@/, '');
+          const statusColorClass =
+            uStatus === 'Active'
+              ? 'text-emerald-600 dark:text-emerald-400'
+              : uStatus === 'Locked'
+                ? 'text-amber-600 dark:text-amber-400'
+                : 'text-rose-600 dark:text-rose-400';
 
           return (
             <form onSubmit={handleSaveUser} className="space-y-6 text-xs">
               {userFormError && (
                 <div
                   role="alert"
-                  className="flex items-start gap-2.5 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/75 dark:bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200"
+                  className="flex items-start gap-2.5 rounded-xl border border-rose-200 dark:border-rose-900/70 bg-rose-50/80 dark:bg-rose-950/35 px-3.5 py-2.5 text-xs text-rose-800 dark:text-rose-200"
                 >
                   <ShieldAlert className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
                   <span className="font-medium leading-relaxed">{userFormError}</span>
                 </div>
               )}
 
-              {/* Profile Picture Upload */}
+              {/* Top Profile Identity & Photo Header Strip */}
               <div
                 onDragOver={(e) => e.preventDefault()}
                 onDrop={(e) => {
@@ -2458,10 +2468,10 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   const file = e.dataTransfer.files?.[0];
                   if (file) void processAvatarFile(file);
                 }}
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-200/80 dark:border-slate-800/80"
+                className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-100 dark:border-slate-800/80"
               >
-                <div className="flex items-center gap-4 min-w-0">
-                  <div className="relative h-16 w-16 rounded-2xl bg-[#EFF6FC] dark:bg-[#0F4C81]/30 border border-slate-200/90 dark:border-slate-700/80 text-[#0F4C81] dark:text-sky-300 font-display text-lg font-bold flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="relative h-14 w-14 rounded-2xl bg-[#EFF6FC] dark:bg-[#0F4C81]/30 border border-slate-200/80 dark:border-slate-700/80 text-[#0F4C81] dark:text-sky-300 font-display text-base font-bold flex items-center justify-center shrink-0 overflow-hidden shadow-2xs">
                     {uAvatarUrl ? (
                       <img
                         src={uAvatarUrl}
@@ -2475,22 +2485,32 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         .filter(Boolean)
                         .slice(0, 2)
                         .map((p) => p[0]?.toUpperCase() || '')
-                        .join('') || <Camera className="h-6 w-6 opacity-70" />)
+                        .join('') || <Camera className="h-5 w-5 opacity-70" />)
                     )}
                   </div>
+
                   <div className="min-w-0">
-                    <p className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
-                      {tr('Operator Profile Photo')}
+                    <p className="font-display text-sm font-bold text-slate-900 dark:text-white truncate">
+                      {uFullName.trim() || tr('New Operator')}
                     </p>
-                    <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                      {tr('Upload a clear portrait (PNG, JPG, or WebP) or drag & drop here. Automatically cropped to square.')}
+                    <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400 flex flex-wrap items-center gap-1.5">
+                      <span dir="ltr">@{cleanPreviewHandle}</span>
+                      <span aria-hidden="true">·</span>
+                      <span>{selectedPreset?.name || tr('Role')}</span>
+                      <span aria-hidden="true">·</span>
+                      <span className={`font-semibold ${statusColorClass}`}>
+                        {tVal(uStatus)}
+                      </span>
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-400 dark:text-slate-500">
+                      {tr('JPG, PNG or WEBP · Auto-optimized')}
                     </p>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <label className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-[#0F4C81]/40 transition-colors cursor-pointer whitespace-nowrap">
-                    <Upload className="h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
+                  <label className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 hover:border-slate-300 dark:hover:border-slate-600 shadow-[0_1px_2px_rgba(15,23,42,0.03)] transition-colors cursor-pointer whitespace-nowrap">
+                    <Upload className="h-3.5 w-3.5 text-slate-500 dark:text-slate-400" />
                     <span>
                       {avatarBusy
                         ? tr('Processing...')
@@ -2515,38 +2535,54 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                     <button
                       type="button"
                       onClick={() => setUAvatarUrl('')}
-                      title={tr('Remove profile photo')}
-                      aria-label={tr('Remove profile photo')}
-                      className="h-9 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 transition-colors cursor-pointer"
+                      title={tr('Delete Photo')}
+                      aria-label={tr('Delete Photo')}
+                      className="h-9 inline-flex items-center gap-1.5 rounded-xl border border-rose-200 dark:border-rose-800/70 bg-rose-50/75 dark:bg-rose-950/35 px-3.5 text-xs font-semibold text-rose-600 dark:text-rose-400 hover:bg-rose-100/75 dark:hover:bg-rose-950/55 transition-colors cursor-pointer whitespace-nowrap"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
-                      <span>{tr('Remove')}</span>
+                      <span>{tr('Delete Photo')}</span>
                     </button>
                   )}
                 </div>
               </div>
 
-              {/* Section 1: Identity & Contact */}
-              <div className="space-y-3.5">
-                <div className="flex items-baseline justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 pb-2">
-                  <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    {tr('01. Identity & Contact Directory')}
-                  </h4>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {tr('Account handle & reachability')}
-                  </span>
-                </div>
+              {/* Section 01: Identity & Contact Information */}
+              <div className="space-y-4">
+                <h4 className="font-display text-xs font-bold text-slate-900 dark:text-slate-100">
+                  {tr('01. Identity & Contact Information')}
+                </h4>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="user-form-fullname"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {tr('Full Name')} <span className="text-rose-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <User className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <input
+                        id="user-form-fullname"
+                        type="text"
+                        required
+                        value={uFullName}
+                        onChange={(e) => setUFullName(e.target.value)}
+                        placeholder={tr('e.g. Farah Hassan Ali')}
+                        className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
+                      />
+                    </div>
+                  </div>
+
                   <div>
                     <label
                       htmlFor="user-form-username"
                       className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                     >
-                      {tr('Username Handle')} <span className="text-rose-500">*</span>
+                      {tr('System Username')} <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
-                      <AtSign className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <AtSign className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <input
                         id="user-form-username"
                         dir="ltr"
@@ -2556,30 +2592,12 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         value={uUsername}
                         onChange={(e) => setUUsername(e.target.value)}
                         placeholder="farah.ops"
-                        className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-3 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors disabled:opacity-60 disabled:cursor-not-allowed"
+                        className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-3.5 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all disabled:bg-slate-50/70 dark:disabled:bg-slate-900/50 disabled:opacity-75 disabled:cursor-not-allowed"
                       />
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="user-form-fullname"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {tr('Full Name')} <span className="text-rose-500">*</span>
-                    </label>
-                    <input
-                      id="user-form-fullname"
-                      type="text"
-                      required
-                      value={uFullName}
-                      onChange={(e) => setUFullName(e.target.value)}
-                      placeholder={tr('e.g. Farah Hassan Ali')}
-                      className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
-                    />
-                  </div>
-
-                  <div>
+                  <div className="sm:col-span-2">
                     <label
                       htmlFor="user-form-email"
                       className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
@@ -2587,7 +2605,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       {tr('Work Email')} <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
-                      <Mail className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <Mail className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <input
                         id="user-form-email"
                         dir="ltr"
@@ -2596,11 +2614,145 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         value={uEmail}
                         onChange={(e) => setUEmail(e.target.value)}
                         placeholder="operator@sahanxamuul.so"
-                        className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
+                        className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
                       />
                     </div>
                   </div>
+                </div>
+              </div>
 
+              {/* Section 02: Credentials, Role & Access Status */}
+              <div className="space-y-4 pt-5 border-t border-slate-100 dark:border-slate-800/80">
+                <h4 className="font-display text-xs font-bold text-slate-900 dark:text-slate-100">
+                  {tr('02. Credentials, Role & Access Status')}
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div>
+                    <label
+                      htmlFor="user-form-password"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {editingUser ? tr('Reset Password (optional)') : tr('Initial Account Password')}
+                      {!editingUser && <span className="text-rose-500"> *</span>}
+                    </label>
+                    <div className="relative">
+                      <KeyRound className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <input
+                        id="user-form-password"
+                        dir="ltr"
+                        type={showUPassword ? 'text' : 'password'}
+                        minLength={6}
+                        value={uPassword}
+                        onChange={(e) => setUPassword(e.target.value)}
+                        placeholder={
+                          editingUser
+                            ? tr('Leave blank to keep existing password')
+                            : tr('Enter at least 6 characters')
+                        }
+                        className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-11 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowUPassword((prev) => !prev)}
+                        aria-label={showUPassword ? tr('Hide password') : tr('Show password')}
+                        className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                      >
+                        {showUPassword ? (
+                          <EyeOff className="h-4 w-4" />
+                        ) : (
+                          <Eye className="h-4 w-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="user-form-role"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
+                    >
+                      {tr('Role Assignment')}
+                    </label>
+                    <div className="relative">
+                      <Shield className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <select
+                        id="user-form-role"
+                        value={uRoleId}
+                        onChange={(e) => setURoleId(e.target.value)}
+                        className="w-full h-11 appearance-none rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-9 text-sm font-medium text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all cursor-pointer"
+                      >
+                        {roles.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name}
+                          </option>
+                        ))}
+                      </select>
+                      <ChevronDown className="pointer-events-none absolute end-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Account Registry Status Segmented Selector */}
+                <div>
+                  <span className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                    {tr('Account Registry Status')}
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-slate-50/75 dark:bg-slate-900/60 p-1">
+                    {(
+                      [
+                        {
+                          value: 'Active',
+                          label: tVal('Active'),
+                          icon: UserCheck,
+                          activeClass:
+                            'bg-white dark:bg-slate-800 border border-emerald-300 dark:border-emerald-700 text-emerald-700 dark:text-emerald-300 shadow-2xs',
+                        },
+                        {
+                          value: 'Locked',
+                          label: tVal('Locked'),
+                          icon: Lock,
+                          activeClass:
+                            'bg-white dark:bg-slate-800 border border-amber-300 dark:border-amber-700 text-amber-700 dark:text-amber-300 shadow-2xs',
+                        },
+                        {
+                          value: 'Disabled',
+                          label: tVal('Disabled'),
+                          icon: Ban,
+                          activeClass:
+                            'bg-white dark:bg-slate-800 border border-rose-300 dark:border-rose-700 text-rose-700 dark:text-rose-300 shadow-2xs',
+                        },
+                      ] as const
+                    ).map((opt) => {
+                      const StatusIcon = opt.icon;
+                      const isSelected = uStatus === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setUStatus(opt.value)}
+                          className={`h-10 rounded-lg inline-flex items-center justify-center gap-2 text-xs font-semibold transition-all cursor-pointer ${
+                            isSelected
+                              ? opt.activeClass
+                              : 'border border-transparent text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          <StatusIcon className="h-3.5 w-3.5 shrink-0" />
+                          <span>{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Section 03: Station, Contact & Fleet Link */}
+              <div className="space-y-4 pt-5 border-t border-slate-100 dark:border-slate-800/80">
+                <h4 className="font-display text-xs font-bold text-slate-900 dark:text-slate-100">
+                  {tr('03. Corridor Station, Phone & Fleet Assignment')}
+                </h4>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label
                       htmlFor="user-form-phone"
@@ -2609,7 +2761,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       {tr('Phone Number')}
                     </label>
                     <div className="relative">
-                      <Phone className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <Phone className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <input
                         id="user-form-phone"
                         dir="ltr"
@@ -2617,56 +2769,9 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         value={uPhone}
                         onChange={(e) => setUPhone(e.target.value)}
                         placeholder="+252 63 500 0000"
-                        className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-3 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
+                        className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-3.5 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
                       />
                     </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Section 2: Role, Terminal & Fleet Assignment */}
-              <div className="space-y-3.5">
-                <div className="flex items-baseline justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 pb-2">
-                  <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    {tr('02. Role Assignment & Corridor Station')}
-                  </h4>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {tr('Access scope & operational hub')}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  <div>
-                    <label
-                      htmlFor="user-form-role"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {tr('Assigned Role Preset')}
-                    </label>
-                    <div className="relative">
-                      <Shield className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-[#0F4C81] dark:text-sky-400" />
-                      <select
-                        id="user-form-role"
-                        value={uRoleId}
-                        onChange={(e) => setURoleId(e.target.value)}
-                        className="w-full h-10 appearance-none rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-9 text-sm font-medium text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors cursor-pointer"
-                      >
-                        {roles.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.name}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                    </div>
-                    {selectedPreset && (
-                      <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                        <span className="font-mono font-semibold text-[#0F4C81] dark:text-sky-400 tabular-nums">
-                          {tr('{0} permissions', selectedPowerCount)}
-                        </span>{' '}
-                        · {selectedPreset.description}
-                      </p>
-                    )}
                   </div>
 
                   <div>
@@ -2677,12 +2782,12 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       {tr('Linked Vehicle / Driver Unit')}
                     </label>
                     <div className="relative">
-                      <Truck className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <Truck className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <select
                         id="user-form-vehicle"
                         value={uLinkedDriver}
                         onChange={(e) => setULinkedDriver(e.target.value)}
-                        className="w-full h-10 appearance-none rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-9 text-sm text-slate-900 dark:text-slate-100 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors cursor-pointer"
+                        className="w-full h-11 appearance-none rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-9 text-sm text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all cursor-pointer"
                       >
                         <option value="">{tr('None (Office / Hub Staff)')}</option>
                         {vehicles.map((v) => (
@@ -2691,11 +2796,8 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                           </option>
                         ))}
                       </select>
-                      <ChevronDown className="pointer-events-none absolute end-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      <ChevronDown className="pointer-events-none absolute end-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                     </div>
-                    <p className="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                      {tr('Optional assignment for field drivers & ePOD mobile submission.')}
-                    </p>
                   </div>
 
                   <div>
@@ -2706,7 +2808,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       {tr('Terminal Hub')}
                     </label>
                     <div className="relative">
-                      <MapPin className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+                      <MapPin className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
                       <input
                         id="user-form-terminal"
                         type="text"
@@ -2714,7 +2816,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         value={uTerminal}
                         onChange={(e) => setUTerminal(e.target.value)}
                         placeholder="Muqdisho Port HQ"
-                        className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
+                        className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
                       />
                     </div>
                     <datalist id="sahan-terminal-options">
@@ -2742,7 +2844,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       value={uRegion}
                       onChange={(e) => setURegion(e.target.value)}
                       placeholder="Banaadir"
-                      className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 px-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
+                      className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
                     />
                     <datalist id="sahan-region-options">
                       <option value="Banaadir" />
@@ -2757,58 +2859,8 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                 </div>
               </div>
 
-              {/* Section 3: Credentials & Security */}
-              <div className="space-y-3.5">
-                <div className="flex items-baseline justify-between gap-2 border-b border-slate-200/80 dark:border-slate-800/80 pb-2">
-                  <h4 className="font-display text-xs font-semibold text-slate-900 dark:text-slate-100">
-                    {tr('03. Access Credentials')}
-                  </h4>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                    {editingUser ? tr('Optional password rotation') : tr('Minimum 6 characters')}
-                  </span>
-                </div>
-
-                <div>
-                  <label
-                    htmlFor="user-form-password"
-                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                  >
-                    {editingUser ? tr('Reset Password (optional)') : tr('Initial Account Password')}
-                  </label>
-                  <div className="relative">
-                    <KeyRound className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
-                    <input
-                      id="user-form-password"
-                      dir="ltr"
-                      type={showUPassword ? 'text' : 'password'}
-                      minLength={6}
-                      value={uPassword}
-                      onChange={(e) => setUPassword(e.target.value)}
-                      placeholder={
-                        editingUser
-                          ? tr('Leave blank to keep existing password')
-                          : tr('Enter at least 6 characters')
-                      }
-                      className="w-full h-10 rounded-lg border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/60 dark:bg-slate-950 ps-9 pe-10 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:bg-white dark:focus:bg-slate-950 focus:border-[#0F4C81] dark:focus:border-sky-500 focus:outline-none transition-colors"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowUPassword((prev) => !prev)}
-                      aria-label={showUPassword ? tr('Hide password') : tr('Show password')}
-                      className="absolute end-2.5 top-1/2 -translate-y-1/2 p-1 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                    >
-                      {showUPassword ? (
-                        <EyeOff className="h-4 w-4" />
-                      ) : (
-                        <Eye className="h-4 w-4" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </div>
-
               {/* Footer Actions */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-200/80 dark:border-slate-800/80">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800/80">
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">
                   {tr('Fields marked with * are required.')}
                 </p>
@@ -2816,14 +2868,14 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   <button
                     type="button"
                     onClick={() => setShowUserForm(false)}
-                    className="h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="h-9 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                   >
                     {tr('Cancel')}
                   </button>
                   <button
                     type="submit"
                     disabled={busy}
-                    className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] hover:bg-[#0C3D68] px-5 text-xs font-semibold text-white shadow-xs disabled:opacity-50 transition-colors cursor-pointer"
+                    className="h-9 inline-flex items-center gap-1.5 rounded-xl bg-[#0F4C81] hover:bg-[#0C3D68] px-5 text-xs font-semibold text-white shadow-xs disabled:opacity-50 transition-colors cursor-pointer"
                   >
                     {editingUser ? (
                       <CheckCircle2 className="h-3.5 w-3.5" />
