@@ -8,6 +8,7 @@ import {
   MapPin,
   Menu,
   Phone,
+  Radio,
   Search,
   Settings,
   X,
@@ -45,6 +46,9 @@ interface AppHeaderProps {
   onChangeLocale: (locale: LocaleCode) => void;
   onToggleDark: () => void;
   onLogout: () => void;
+  driverOnDuty?: boolean;
+  driverGpsStatus?: 'idle' | 'tracking' | 'denied' | 'unavailable';
+  onToggleDriverDuty?: () => void;
 }
 
 function getUserInitials(fullName: string): string {
@@ -72,7 +76,12 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   onChangeLocale,
   onToggleDark,
   onLogout,
+  driverOnDuty = false,
+  driverGpsStatus = 'idle',
+  onToggleDriverDuty,
 }) => {
+  const isDriverRole =
+    actualRole?.id === 'role-driver' || effectiveRole.id === 'role-driver';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -346,6 +355,55 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                     >
                       <Settings className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                       <span className="truncate">{translate(locale, 'nav_settings')}</span>
+                    </button>
+                  </div>
+                )}
+
+                {/* Driver On-Duty / Live Location Toggle (visible only to Driver role) */}
+                {isDriverRole && onToggleDriverDuty && (
+                  <div className="p-1.5 border-t border-slate-200/80 dark:border-slate-800/80">
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => onToggleDriverDuty()}
+                      className={`w-full flex items-center justify-between gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors cursor-pointer ${
+                        driverOnDuty
+                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-800 dark:text-emerald-200 border border-emerald-200/80 dark:border-emerald-800/70'
+                          : 'bg-slate-50 dark:bg-slate-900/70 text-slate-700 dark:text-slate-200 border border-slate-200/80 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800/80'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2 min-w-0">
+                        <Radio
+                          className={`h-3.5 w-3.5 shrink-0 ${
+                            driverOnDuty ? 'text-emerald-600 dark:text-emerald-400 animate-pulse' : 'text-slate-400'
+                          }`}
+                        />
+                        <span className="min-w-0">
+                          <span className="block text-xs font-semibold truncate">
+                            {driverOnDuty ? tr(locale, 'Active · On Duty') : tr(locale, 'Off Duty')}
+                          </span>
+                          <span className="block text-[10.5px] opacity-80 truncate">
+                            {driverOnDuty
+                              ? driverGpsStatus === 'denied'
+                                ? tr(locale, 'Location blocked by browser')
+                                : driverGpsStatus === 'unavailable'
+                                  ? tr(locale, 'Waiting for GPS signal')
+                                  : tr(locale, 'Live location shared')
+                              : tr(locale, 'Tap to go active for work')}
+                          </span>
+                        </span>
+                      </span>
+                      <span
+                        className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                          driverOnDuty ? 'bg-emerald-600' : 'bg-slate-300 dark:bg-slate-700'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                            driverOnDuty ? 'translate-x-4.5 rtl:-translate-x-4.5' : 'translate-x-1 rtl:-translate-x-1'
+                          }`}
+                        />
+                      </span>
                     </button>
                   </div>
                 )}

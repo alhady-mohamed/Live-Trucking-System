@@ -77,6 +77,7 @@ const CACHE_SINGLETON_PREFIX = 'sahan_singleton_';
 let memoryDb: LogisticsDatabase | null = null;
 let existingBucketIds = new Set<string>();
 let activeUnsubscribe: Unsubscribe | null = null;
+let selfUserUnsubscribe: Unsubscribe | null = null;
 let activeUid: string | null = null;
 let seedInFlight = false;
 let cloudSyncReady = false;
@@ -590,6 +591,47 @@ export function startWorkspaceRealtimeSync(uid: string): void {
       setSyncError(
         `Local mode active. To enable cloud sync for this account, add UID "${uid}" to the admins collection in Firestore.`
       );
+      // Watch the signed-in user's own /users/{uid} doc so remote role changes apply live
+      selfUserUnsubscribe = onSnapshot(
+        doc(db, 'users', uid),
+        (snap) => {
+          if (activeUid !== uid || !snap.exists()) return;
+          const data = snap.data() as { role?: string; displayName?: string; terminal?: string; region?: string };
+          if (data.role === 'admin') {
+            adminCheckUid = null;
+            adminCheckPromise = null;
+            void checkCloudAdminAccess(uid).then((nowAdmin) => {
+              if (nowAdmin && activeUid === uid) {
+                startWorkspaceRealtimeSync(uid);
+              }
+            });
+            return;
+          }
+          const roleIdMap: Record<string, string> = {
+            dispatcher: 'role-lead-dispatcher',
+            driver: 'role-driver',
+            operator: 'role-customer',
+          };
+          const mappedRoleId = data.role ? roleIdMap[data.role] : undefined;
+          const dbState = getWorkspaceDb();
+          const emailLower = (auth.currentUser?.email || '').toLowerCase();
+          const existing = dbState.users.find(
+            (u) => u.id === uid || (emailLower && u.email.toLowerCase() === emailLower)
+          );
+          if (existing && mappedRoleId && existing.roleId !== mappedRoleId) {
+            const matchedRole = dbState.roles.find((r) => r.id === mappedRoleId);
+            if (matchedRole) {
+              existing.roleId = matchedRole.id;
+              existing.roleName = matchedRole.name;
+              writeSectionToLocalCache('users', dbState);
+              notifyChange();
+            }
+          }
+        },
+        () => {
+          // Ignore if /users/{uid} doesn't exist yet
+        }
+      );
       return;
     }
 
@@ -631,6 +673,10 @@ export function stopWorkspaceRealtimeSync(): void {
   if (activeUnsubscribe) {
     activeUnsubscribe();
     activeUnsubscribe = null;
+  }
+  if (selfUserUnsubscribe) {
+    selfUserUnsubscribe();
+    selfUserUnsubscribe = null;
   }
   activeUid = null;
   cloudSyncReady = false;
@@ -746,21 +792,45 @@ export function syncUserRecordToFirestore(
       }
     }
 
-    if (isAdmin && options.grantAdminDoc && desiredRole === 'admin' && actorUid !== user.id) {
+    if (
+      isAdmin &&
+      options.grantAdminDoc &&
+      actorUid !== user.id &&
+      !user.id.startsWith('usr-')
+    ) {
       const adminRef = doc(db, 'admins', user.id);
-      await setDoc(adminRef, {
-        uid: user.id,
-        grantedBy: actorUid,
-        createdAt: serverTimestamp(),
-      }).catch(() => {
-        // Admin doc write failed or already exists
-      });
+      if (desiredRole === 'admin') {
+        try {
+          const existingAdmin = await getDoc(adminRef);
+          if (!existingAdmin.exists()) {
+            await setDoc(adminRef, {
+              uid: user.id,
+              grantedBy: actorUid,
+              createdAt: serverTimestamp(),
+            });
+          }
+        } catch (err) {
+          try {
+            handleFirestoreError(err, OperationType.CREATE, `admins/${user.id}`);
+          } catch {
+            // Logged for diagnostics
+          }
+        }
+      } else {
+        await deleteDoc(adminRef).catch(() => {
+          // Safe ignore when user was not in /admins
+        });
+      }
     }
   })();
 }
 
 export function deleteUserRecordFromFirestore(userId: string): void {
-  if (!auth.currentUser?.uid || !cloudAdminAuthorized || !isValidFirestoreId(userId)) return;
+  const actorUid = auth.currentUser?.uid;
+  if (!actorUid || !cloudAdminAuthorized || !isValidFirestoreId(userId)) return;
+  if (actorUid !== userId) {
+    void deleteDoc(doc(db, 'admins', userId)).catch(() => {});
+  }
   void deleteDoc(doc(db, 'users', userId, 'private', 'info')).catch(() => {});
   void deleteDoc(doc(db, 'users', userId)).catch((err) => {
     try {

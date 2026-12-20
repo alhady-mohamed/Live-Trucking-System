@@ -438,6 +438,26 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidDriverLocation(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'isOnDuty', 'lat', 'lng', 'updatedAt']) &&
+        data.keys().hasOnly([
+          'uid', 'displayName', 'phone', 'vehiclePlate', 'vehicleId',
+          'isOnDuty', 'lat', 'lng', 'speedKmh', 'heading', 'accuracyM', 'updatedAt'
+        ]) &&
+        isValidId(data.uid) &&
+        isValidString(data.displayName, 1, 100) &&
+        (!('phone' in data) || isValidString(data.phone, 0, 40)) &&
+        (!('vehiclePlate' in data) || isValidString(data.vehiclePlate, 0, 32)) &&
+        (!('vehicleId' in data) || isValidString(data.vehicleId, 0, 128)) &&
+        data.isOnDuty is bool &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        (!('speedKmh' in data) || (data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 300)) &&
+        (!('heading' in data) || (data.heading is number && data.heading >= 0 && data.heading <= 360)) &&
+        (!('accuracyM' in data) || (data.accuracyM is number && data.accuracyM >= 0 && data.accuracyM <= 100000)) &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION: /users/{userId} (Public-Safe Profile + Isolated PII Subcollection)
     // =========================================================================
@@ -1014,6 +1034,30 @@ service cloud.firestore {
         isAdmin();
 
       allow delete: if isAdmin() && isValidId(bucketId);
+    }
+
+    // =========================================================================
+    // LIVE DRIVER LOCATIONS (DRIVER WRITE OWN / ADMIN READ ALL): /driverLocations/{driverId}
+    // =========================================================================
+    match /driverLocations/{driverId} {
+      allow get: if isSignedIn() && isValidId(driverId) && (isOwner(driverId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() &&
+        isValidId(driverId) &&
+        isOwner(driverId) &&
+        isValidDriverLocation(incoming()) &&
+        incoming().uid == driverId &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isValidId(driverId) &&
+        isOwner(driverId) &&
+        isValidDriverLocation(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSignedIn() && isValidId(driverId) && (isOwner(driverId) || isAdmin());
     }
   }
 }

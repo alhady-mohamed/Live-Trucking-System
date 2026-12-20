@@ -61,6 +61,13 @@ export interface SystemUser {
   terminal?: string;
   region?: string;
   avatarUrl?: string;
+  isOnDuty?: boolean;
+  liveLat?: number;
+  liveLng?: number;
+  liveSpeedKmh?: number;
+  liveHeading?: number;
+  liveAccuracyM?: number;
+  liveUpdatedAt?: string;
   passwordHash: string;
   lastLoginAt?: string;
   createdAt: string;
@@ -68,6 +75,21 @@ export interface SystemUser {
 }
 
 export type PublicSystemUser = Omit<SystemUser, 'passwordHash'>;
+
+export interface DriverLiveLocation {
+  uid: string;
+  displayName: string;
+  phone?: string;
+  vehiclePlate?: string;
+  vehicleId?: string;
+  isOnDuty: boolean;
+  lat: number;
+  lng: number;
+  speedKmh: number;
+  heading: number;
+  accuracyM?: number;
+  updatedAt: string;
+}
 
 export interface SomaliHub {
   id: string;

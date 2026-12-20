@@ -6,8 +6,8 @@ import {
   Map as GoogleMap,
   useMap,
 } from '@vis.gl/react-google-maps';
-import { Layers, Navigation } from 'lucide-react';
-import type { Shipment, SomaliHub } from '../types/logistics.ts';
+import { Layers, Navigation, Truck } from 'lucide-react';
+import type { DriverLiveLocation, Shipment, SomaliHub } from '../types/logistics.ts';
 import { buildCorridorPolyline, resolveOperatingHubs } from '../lib/somaliaCorridors.ts';
 import { useTranslation } from '../context/LocaleContext.tsx';
 
@@ -32,6 +32,10 @@ interface LiveTelemetryMapProps {
   hubs?: SomaliHub[];
   selectedId?: string | null;
   onSelectShipment?: (id: string) => void;
+  activeDrivers?: DriverLiveLocation[];
+  showExactDriverLocation?: boolean;
+  selectedDriverId?: string | null;
+  onSelectDriver?: (uid: string) => void;
   heightClass?: string;
 }
 
@@ -84,13 +88,39 @@ const CorridorPolylines: React.FC<{
   return null;
 };
 
+const PanToTarget: React.FC<{ target: { lat: number; lng: number } | null; zoom?: number }> = ({
+  target,
+  zoom,
+}) => {
+  const map = useMap();
+  useEffect(() => {
+    if (!map || !target) return;
+    map.panTo(target);
+    if (zoom) map.setZoom(zoom);
+  }, [map, target?.lat, target?.lng, zoom]);
+  return null;
+};
+
 // Interactive Horn of Africa Vector Corridor Map (used when offline or when Google Maps key is unavailable)
 const VectorCorridorMap: React.FC<{
   shipments: MapShipmentItem[];
   hubs?: SomaliHub[];
   selectedId?: string | null;
   onSelectShipment?: (id: string) => void;
-}> = ({ shipments, hubs, selectedId, onSelectShipment }) => {
+  activeDrivers?: DriverLiveLocation[];
+  showExactDriverLocation?: boolean;
+  selectedDriverId?: string | null;
+  onSelectDriver?: (uid: string) => void;
+}> = ({
+  shipments,
+  hubs,
+  selectedId,
+  onSelectShipment,
+  activeDrivers = [],
+  showExactDriverLocation = false,
+  selectedDriverId,
+  onSelectDriver,
+}) => {
   const { tr } = useTranslation();
   const displayHubs = resolveOperatingHubs(hubs, true);
   // Bounding box covering Somalia & Horn of Africa corridors
@@ -236,10 +266,68 @@ const VectorCorridorMap: React.FC<{
             </g>
           );
         })}
+        {/* Active Driver Live Pins (Super Admin & Operations Director) */}
+        {showExactDriverLocation &&
+          activeDrivers.map((drv) => {
+            if (!drv.lat && !drv.lng) return null;
+            const p = project(drv.lat, drv.lng);
+            const isSelected = selectedDriverId === drv.uid;
+            return (
+              <g
+                key={`drv-${drv.uid}`}
+                transform={`translate(${p.x}, ${p.y})`}
+                onClick={() => onSelectDriver?.(drv.uid)}
+                className="cursor-pointer"
+              >
+                <circle r={isSelected ? 20 : 14} fill="#10B981" fillOpacity="0.22" stroke="#10B981" strokeWidth="1.5" />
+                <circle r="7" fill="#059669" stroke="#FFFFFF" strokeWidth="2" />
+                <g transform="translate(12, -11)">
+                  <rect
+                    x="0"
+                    y="0"
+                    width="116"
+                    height="24"
+                    rx="4"
+                    className="fill-emerald-950/92 stroke-emerald-400"
+                    strokeWidth="1"
+                  />
+                  <text x="6" y="10.5" className="fill-white text-[9px] font-semibold">
+                    {drv.displayName.slice(0, 16)}
+                  </text>
+                  <text x="6" y="19.5" className="fill-emerald-200 text-[8px] font-mono">
+                    {drv.vehiclePlate || 'ON DUTY'} · {drv.speedKmh} km/h
+                  </text>
+                </g>
+              </g>
+            );
+          })}
       </svg>
       </div>
 
-      {selected && (
+      {selectedDriverId && showExactDriverLocation && (() => {
+        const drv = activeDrivers.find((d) => d.uid === selectedDriverId);
+        if (!drv) return null;
+        return (
+          <div className="absolute bottom-3 start-3 rounded-lg border border-emerald-400/70 bg-white/95 dark:bg-slate-900/95 px-3.5 py-2.5 text-xs shadow-sm max-w-xs">
+            <div className="flex items-center justify-between gap-3">
+              <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                {drv.displayName}
+              </span>
+              <span className="font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                {drv.speedKmh} km/h
+              </span>
+            </div>
+            <p className="mt-0.5 text-slate-700 dark:text-slate-300">
+              {drv.vehiclePlate || tr('No vehicle linked')}{drv.phone ? ` · ${drv.phone}` : ''}
+            </p>
+            <p dir="ltr" className="mt-0.5 font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+              {drv.lat.toFixed(6)}, {drv.lng.toFixed(6)} · {tr('Hdg')} {drv.heading}°
+            </p>
+          </div>
+        );
+      })()}
+
+      {selected && !(selectedDriverId && showExactDriverLocation) && (
         <div className="absolute bottom-3 start-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/95 dark:bg-slate-900/95 px-3.5 py-2.5 text-xs shadow-sm max-w-xs">
           <div className="flex items-center justify-between gap-3">
             <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100">
@@ -266,6 +354,10 @@ export const LiveTelemetryMap: React.FC<LiveTelemetryMapProps> = ({
   hubs,
   selectedId,
   onSelectShipment,
+  activeDrivers = [],
+  showExactDriverLocation = false,
+  selectedDriverId,
+  onSelectDriver,
   heightClass = 'h-[480px] lg:h-[560px]',
 }) => {
   const { locale, tr, tStatus } = useTranslation();
@@ -273,11 +365,18 @@ export const LiveTelemetryMap: React.FC<LiveTelemetryMapProps> = ({
   const mapId = (import.meta.env.VITE_GOOGLE_MAPS_MAP_ID as string | undefined) || 'DEMO_MAP_ID';
   const [preferVector, setPreferVector] = useState(false);
   const [activeInfoId, setActiveInfoId] = useState<string | null>(null);
+  const [activeDriverInfoId, setActiveDriverInfoId] = useState<string | null>(null);
   const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
   const canUseGoogleMaps = Boolean(apiKey && apiKey.trim().length > 0 && isOnline && !preferVector);
   const selected = shipments.find((s) => s.id === selectedId) ?? shipments[0];
   const activeInfo = shipments.find((s) => s.id === activeInfoId);
+  const focusedDriver = showExactDriverLocation
+    ? activeDrivers.find((d) => d.uid === selectedDriverId) ?? null
+    : null;
+  const activeDriverInfo = showExactDriverLocation
+    ? activeDrivers.find((d) => d.uid === activeDriverInfoId) ?? focusedDriver
+    : null;
 
   return (
     <div
@@ -309,6 +408,14 @@ export const LiveTelemetryMap: React.FC<LiveTelemetryMapProps> = ({
               internalUsageAttributionIds={['gmp_mcp_codeassist_v1_aistudio']}
             >
               <CorridorPolylines shipments={shipments} selectedId={selectedId} />
+              <PanToTarget
+                target={
+                  focusedDriver && (focusedDriver.lat || focusedDriver.lng)
+                    ? { lat: focusedDriver.lat, lng: focusedDriver.lng }
+                    : null
+                }
+                zoom={14}
+              />
 
               {shipments.map((s) => {
                 const color = STATUS_COLORS[s.status] || '#0F4C81';
@@ -340,6 +447,56 @@ export const LiveTelemetryMap: React.FC<LiveTelemetryMapProps> = ({
                 );
               })}
 
+              {showExactDriverLocation &&
+                activeDrivers.map((drv) => {
+                  if (!drv.lat && !drv.lng) return null;
+                  const isSelected = selectedDriverId === drv.uid;
+                  return (
+                    <AdvancedMarker
+                      key={`drv-${drv.uid}`}
+                      position={{ lat: drv.lat, lng: drv.lng }}
+                      title={`${drv.displayName} (${drv.vehiclePlate || 'On Duty'})`}
+                      onClick={() => {
+                        onSelectDriver?.(drv.uid);
+                        setActiveDriverInfoId(drv.uid);
+                        setActiveInfoId(null);
+                      }}
+                    >
+                      <div
+                        className={`flex items-center gap-1.5 rounded-lg border border-white/80 bg-emerald-600 px-2 py-1 text-[11px] font-semibold text-white shadow-lg transition-transform ${
+                          isSelected ? 'scale-110 ring-2 ring-emerald-200' : ''
+                        }`}
+                      >
+                        <Truck className="h-3 w-3 shrink-0" />
+                        <span>{drv.displayName.split(' ')[0]}</span>
+                        <span className="font-mono text-[10px] opacity-90">{drv.speedKmh} km/h</span>
+                      </div>
+                    </AdvancedMarker>
+                  );
+                })}
+
+              {activeDriverInfo && (activeDriverInfo.lat || activeDriverInfo.lng) && (
+                <InfoWindow
+                  position={{ lat: activeDriverInfo.lat, lng: activeDriverInfo.lng }}
+                  onCloseClick={() => setActiveDriverInfoId(null)}
+                >
+                  <div className="p-1 text-xs text-slate-900 min-w-[200px]">
+                    <p className="font-semibold text-emerald-700">{activeDriverInfo.displayName}</p>
+                    <p className="mt-0.5 text-slate-700">
+                      {activeDriverInfo.vehiclePlate || tr('No vehicle linked')}
+                      {activeDriverInfo.phone ? ` · ${activeDriverInfo.phone}` : ''}
+                    </p>
+                    <p dir="ltr" className="mt-1 font-mono text-[11px] text-slate-600 tabular-nums">
+                      {activeDriverInfo.lat.toFixed(6)}, {activeDriverInfo.lng.toFixed(6)}
+                    </p>
+                    <p className="mt-0.5 font-mono text-[11px] text-slate-600 tabular-nums">
+                      {activeDriverInfo.speedKmh} km/h · {tr('Hdg')} {activeDriverInfo.heading}°
+                      {activeDriverInfo.accuracyM ? ` · ±${activeDriverInfo.accuracyM}m` : ''}
+                    </p>
+                  </div>
+                </InfoWindow>
+              )}
+
               {activeInfo && (
                 <InfoWindow
                   position={activeInfo.currentCoords}
@@ -370,6 +527,10 @@ export const LiveTelemetryMap: React.FC<LiveTelemetryMapProps> = ({
           hubs={hubs}
           selectedId={selectedId}
           onSelectShipment={onSelectShipment}
+          activeDrivers={activeDrivers}
+          showExactDriverLocation={showExactDriverLocation}
+          selectedDriverId={selectedDriverId}
+          onSelectDriver={onSelectDriver}
         />
       )}
     </div>

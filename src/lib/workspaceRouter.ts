@@ -81,16 +81,39 @@ function requireSession(): ActiveSession {
     throw makeHttpError('Authentication required. Please sign in.', 401);
   }
   const dbState = getWorkspaceDb();
+  const sessionEmail = activeSession.user.email.toLowerCase();
+  const latestUserRecord = dbState.users.find(
+    (u) => u.id === activeSession!.user.id || u.email.toLowerCase() === sessionEmail
+  );
+  if (latestUserRecord && (latestUserRecord.status === 'Locked' || latestUserRecord.status === 'Disabled')) {
+    throw makeHttpError(
+      `This account is ${latestUserRecord.status}. Contact your administrator.`,
+      403
+    );
+  }
+  const freshUser = latestUserRecord
+    ? {
+        ...activeSession.user,
+        ...toPublicUser(latestUserRecord),
+        fullName: latestUserRecord.fullName || activeSession.user.fullName,
+        avatarUrl: latestUserRecord.avatarUrl || activeSession.user.avatarUrl,
+      }
+    : activeSession.user;
+  const targetRoleId = latestUserRecord?.roleId || activeSession.actualRole.id;
   const actualRole =
-    dbState.roles.find((r) => r.id === activeSession!.actualRole.id) ||
+    dbState.roles.find((r) => r.id === targetRoleId) ||
+    dbState.roles[0] ||
     activeSession.actualRole;
   let effectiveRole = actualRole;
   if (actualRole.id === 'role-super-admin' && previewRoleId) {
     const preview = dbState.roles.find((r) => r.id === previewRoleId);
     if (preview) effectiveRole = preview;
+  } else if (actualRole.id !== 'role-super-admin' && previewRoleId) {
+    previewRoleId = null;
   }
   activeSession = {
     ...activeSession,
+    user: freshUser,
     actualRole,
     effectiveRole,
   };

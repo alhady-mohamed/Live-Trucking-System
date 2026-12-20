@@ -3,13 +3,17 @@ import {
   Activity,
   ExternalLink,
   MapPin,
+  Navigation,
+  Phone,
   Plus,
   Radio,
   Send,
+  Truck,
 } from 'lucide-react';
 import type {
   CurrencyCode,
   CustomerCompany,
+  DriverLiveLocation,
   FleetVehicle,
   LocaleCode,
   RolePermissionMatrix,
@@ -46,6 +50,9 @@ interface LiveMapWorkspaceProps {
   currency: CurrencyCode;
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
+  activeDrivers?: DriverLiveLocation[];
+  showExactDriverLocation?: boolean;
+  driverGpsStatus?: 'idle' | 'tracking' | 'denied' | 'unavailable';
 }
 
 const STATUS_OPTIONS: Array<'All' | ShipmentStatus> = [
@@ -79,8 +86,12 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
   currency,
   searchQuery: controlledSearch,
   onSearchChange,
+  activeDrivers = [],
+  showExactDriverLocation = false,
+  driverGpsStatus = 'idle',
 }) => {
-  const [statusFilter, setStatusFilter] = useState<'All' | ShipmentStatus>('All');
+  const [statusFilter, setStatusFilter] = useState<'All' | ShipmentStatus | 'ACTIVE_DRIVERS'>('All');
+  const [selectedDriverId, setSelectedDriverId] = useState<string | null>(null);
   const [localSearch, setLocalSearch] = useState('');
   const searchQuery = controlledSearch !== undefined ? controlledSearch : localSearch;
   const setSearchQuery = onSearchChange ?? setLocalSearch;
@@ -100,10 +111,25 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
   const canSimulate = hasPermission(permissions, 'map', 'telemetry_sim', 'update');
   const canIngestGps = hasPermission(permissions, 'map', 'telemetry_sim', 'write');
 
+  const onlineDrivers = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return activeDrivers.filter((d) => {
+      if (!d.isOnDuty) return false;
+      if (!q) return true;
+      return (
+        d.displayName.toLowerCase().includes(q) ||
+        (d.vehiclePlate || '').toLowerCase().includes(q) ||
+        (d.phone || '').toLowerCase().includes(q)
+      );
+    });
+  }, [activeDrivers, searchQuery]);
+
   const filtered = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return shipments.filter((s) => {
-      if (statusFilter !== 'All' && s.status !== statusFilter) return false;
+      if (statusFilter !== 'All' && statusFilter !== 'ACTIVE_DRIVERS' && s.status !== statusFilter) {
+        return false;
+      }
       if (!q) return true;
       return (
         s.trackingCode.toLowerCase().includes(q) ||
@@ -204,18 +230,29 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
         icon={MapPin}
         title={tr(locale, 'Corridor Operations & Live Fleet Map')}
         subtitle={tr(locale, 'Real-time GPS telemetry, milestone tracking, and dispatch control across Somali freight corridors.')}
-        tabs={STATUS_OPTIONS.map((st) => ({
-          id: st,
-          label: st === 'All' ? tr(locale, 'All Shipments') : translateStatus(locale, st),
-          count:
-            st === 'All'
-              ? shipments.length
-              : shipments.filter((s) => s.status === st).length,
-          highlight:
-            st === 'Delayed' && shipments.some((s) => s.status === 'Delayed')
-              ? 'alert'
-              : undefined,
-        }))}
+        tabs={[
+          ...STATUS_OPTIONS.map((st) => ({
+            id: st as 'All' | ShipmentStatus | 'ACTIVE_DRIVERS',
+            label: st === 'All' ? tr(locale, 'All Shipments') : translateStatus(locale, st),
+            count:
+              st === 'All'
+                ? shipments.length
+                : shipments.filter((s) => s.status === st).length,
+            highlight:
+              st === 'Delayed' && shipments.some((s) => s.status === 'Delayed')
+                ? ('alert' as const)
+                : undefined,
+          })),
+          ...(showExactDriverLocation
+            ? [
+                {
+                  id: 'ACTIVE_DRIVERS' as const,
+                  label: tr(locale, 'Active Drivers'),
+                  count: activeDrivers.filter((d) => d.isOnDuty).length,
+                },
+              ]
+            : []),
+        ]}
         activeTab={statusFilter}
         onChange={setStatusFilter}
         actions={
@@ -338,14 +375,25 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
         </div>
       )}
 
-      {/* Main Split: Map (8 cols) + Dispatch Queue (4 cols) */}
+      {driverGpsStatus === 'denied' && (
+        <div className="rounded-lg border border-amber-200 dark:border-amber-800/70 bg-amber-50 dark:bg-amber-950/50 px-4 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+          {tr(locale, 'Browser location access is currently blocked. Enable location in browser site settings so dispatch can track your position.')}
+        </div>
+      )}
+
+      {/* Main Split: Map (8 cols) + Dispatch Queue / Active Drivers (4 cols) */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 items-start">
         <div className="xl:col-span-8 space-y-5">
           <LiveTelemetryMap
             shipments={filtered}
             hubs={hubs}
-            selectedId={selected?.id}
+            selectedId={statusFilter === 'ACTIVE_DRIVERS' ? null : selected?.id}
+            activeDrivers={activeDrivers.filter((d) => d.isOnDuty)}
+            showExactDriverLocation={showExactDriverLocation}
+            selectedDriverId={selectedDriverId}
+            onSelectDriver={(uid) => setSelectedDriverId(uid)}
             onSelectShipment={(id) => {
+              setSelectedDriverId(null);
               onSelectShipment(id);
               const found = shipments.find((s) => s.id === id);
               if (found) {
@@ -463,18 +511,93 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
           )}
         </div>
 
-        {/* Right Dispatch Queue Panel */}
+        {/* Right Panel: Active Drivers OR Dispatch Queue */}
         <div className="xl:col-span-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 overflow-hidden">
-          <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3.5">
-            <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {tr(locale, 'Dispatch Queue')}
-            </h3>
-            <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-              {tr(locale, '{0} loads', filtered.length)}
-            </span>
-          </div>
+          {statusFilter === 'ACTIVE_DRIVERS' && showExactDriverLocation ? (
+            <>
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3.5">
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
+                  <Radio className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                  <span>{tr(locale, 'Active Drivers')}</span>
+                </h3>
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {tr(locale, '{0} online', onlineDrivers.length)}
+                </span>
+              </div>
 
-          <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[680px] overflow-y-auto">
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[680px] overflow-y-auto">
+                {onlineDrivers.length === 0 ? (
+                  <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+                    {tr(locale, 'No drivers are currently broadcasting live GPS location.')}
+                  </div>
+                ) : (
+                  onlineDrivers.map((drv) => {
+                    const isSelected = selectedDriverId === drv.uid;
+                    const updatedTime = new Date(drv.updatedAt);
+                    const timeLabel = Number.isNaN(updatedTime.getTime())
+                      ? ''
+                      : updatedTime.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+                    return (
+                      <button
+                        key={drv.uid}
+                        type="button"
+                        onClick={() => setSelectedDriverId(drv.uid)}
+                        className={`w-full text-start px-4 py-3.5 transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-emerald-50 dark:bg-emerald-950/35'
+                            : 'hover:bg-slate-50 dark:hover:bg-slate-800/50'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="flex items-center gap-2 min-w-0">
+                            <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
+                            <span className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                              {drv.displayName}
+                            </span>
+                          </span>
+                          <span className="font-mono text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 tabular-nums shrink-0">
+                            {drv.speedKmh} km/h
+                          </span>
+                        </div>
+                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-600 dark:text-slate-400">
+                          <span className="inline-flex items-center gap-1">
+                            <Truck className="h-3 w-3 shrink-0" />
+                            {drv.vehiclePlate || tr(locale, 'No vehicle linked')}
+                          </span>
+                          {drv.phone && (
+                            <span dir="ltr" className="inline-flex items-center gap-1 font-mono text-[11px]">
+                              <Phone className="h-3 w-3 shrink-0" />
+                              {drv.phone}
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400 tabular-nums">
+                          <span dir="ltr" className="inline-flex items-center gap-1">
+                            <Navigation className="h-3 w-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            {drv.lat || drv.lng
+                              ? `${drv.lat.toFixed(6)}, ${drv.lng.toFixed(6)}`
+                              : tr(locale, 'Waiting for GPS fix...')}
+                          </span>
+                          {timeLabel && <span>{timeLabel}</span>}
+                        </div>
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 px-4 py-3.5">
+                <h3 className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  {tr(locale, 'Dispatch Queue')}
+                </h3>
+                <span className="font-mono text-xs text-slate-500 dark:text-slate-400 tabular-nums">
+                  {tr(locale, '{0} loads', filtered.length)}
+                </span>
+              </div>
+
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 max-h-[680px] overflow-y-auto">
             {filtered.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400">
                 {tr(locale, 'No shipments match the current corridor filter.')}
@@ -527,7 +650,9 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
                 );
               })
             )}
-          </div>
+              </div>
+            </>
+          )}
         </div>
       </div>
 

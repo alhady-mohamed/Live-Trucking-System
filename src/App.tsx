@@ -1,10 +1,12 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import type {
   AlertNotification,
   AlertRule,
   AuditLogEntry,
   BackupSnapshotMeta,
   CustomerCompany,
+  DriverLiveLocation,
   EpodSubmission,
   FleetVehicle,
   HistoryActionEntry,
@@ -36,6 +38,15 @@ import {
 import {
   setWorkspaceSession,
 } from './lib/workspaceRouter.ts';
+import {
+  getSavedDriverDuty,
+  publishDriverLocation,
+  saveDriverDuty,
+  startDriverGpsWatch,
+  stopDriverGpsWatch,
+  subscribeActiveDriversForAdmin,
+  type DriverGpsStatus,
+} from './lib/driverTracking.ts';
 import { apiRequest } from './lib/api.ts';
 import { isRtlLocale, LOCALE_LABELS, tr, translate } from './lib/i18n.ts';
 import { setDocumentExportBranding } from './lib/exports.ts';
@@ -143,6 +154,18 @@ export default function App() {
   const [selectedShipmentId, setSelectedShipmentId] = useState<string | null>(null);
   const [highlightedRequestId, setHighlightedRequestId] = useState<string | null>(null);
 
+  const userRef = useRef<PublicSystemUser | null>(null);
+  const actualRoleRef = useRef<RolePreset | null>(null);
+  const effectiveRoleRef = useRef<RolePreset | null>(null);
+  const previewRoleIdRef = useRef<string>('');
+  const activePageRef = useRef<RbacPageId>('map');
+
+  userRef.current = user;
+  actualRoleRef.current = actualRole;
+  effectiveRoleRef.current = effectiveRole;
+  previewRoleIdRef.current = previewRoleId;
+  activePageRef.current = activePage;
+
   const setSearchForPage = useCallback((page: RbacPageId, query: string) => {
     setPageSearch((prev) => ({ ...prev, [page]: query }));
   }, []);
@@ -161,6 +184,10 @@ export default function App() {
   const [historyActions, setHistoryActions] = useState<HistoryActionEntry[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [backups, setBackups] = useState<BackupSnapshotMeta[]>([]);
+  const [driverOnDuty, setDriverOnDuty] = useState<boolean>(true);
+  const [driverGpsStatus, setDriverGpsStatus] = useState<DriverGpsStatus>('idle');
+  const [activeDrivers, setActiveDrivers] = useState<DriverLiveLocation[]>([]);
+  const [selfDriverFix, setSelfDriverFix] = useState<DriverLiveLocation | null>(null);
   const [pendingEpods, setPendingEpods] = useState<QueuedEpodPayload[]>([]);
 
   const darkMode =
@@ -526,20 +553,195 @@ export default function App() {
     await refreshPendingQueue();
   }, [refreshPendingQueue]);
 
-  // Keep React UI live-synced with optimistic local writes and Firestore onSnapshot pushes
+  // Keep React UI, user role, and RBAC permissions live-synced with local writes and Firestore onSnapshot pushes
   useEffect(() => {
     if (!user || !effectiveRole) return;
     void loadWorkspaceData(effectiveRole);
     const unsub = subscribeWorkspaceChanges(() => {
-      applyDbStateToReact(effectiveRole);
-      if (canAccessPage(effectiveRole.permissions, 'analytics')) {
+      const currentUser = userRef.current;
+      const currentActual = actualRoleRef.current;
+      const currentEffective = effectiveRoleRef.current;
+      if (!currentUser || !currentActual || !currentEffective) return;
+
+      const dbState = getWorkspaceDb();
+      const emailLower = currentUser.email.toLowerCase();
+      const matchedUser = dbState.users.find(
+        (u) => u.id === currentUser.id || u.email.toLowerCase() === emailLower
+      );
+
+      // Immediately terminate active session if account is locked or disabled
+      if (matchedUser && (matchedUser.status === 'Locked' || matchedUser.status === 'Disabled')) {
+        stopWorkspaceRealtimeSync();
+        setWorkspaceSession(null);
+        setAuthToken(null);
+        setPreviewRoleHeader(null);
+        setPreviewRoleId('');
+        setAuthError(`This account is ${matchedUser.status}. Contact your administrator.`);
+        setUser(null);
+        setActualRole(null);
+        setEffectiveRole(null);
+        void clearOfflineWorkspaceSnapshots();
+        void signOutFirebase();
+        return;
+      }
+
+      const freshUser: PublicSystemUser = matchedUser
+        ? {
+            ...currentUser,
+            ...toPublicUser(matchedUser),
+            fullName: matchedUser.fullName || currentUser.fullName,
+            avatarUrl: matchedUser.avatarUrl || currentUser.avatarUrl,
+          }
+        : currentUser;
+
+      const targetRoleId = matchedUser?.roleId || currentActual.id;
+      const freshActualRole =
+        dbState.roles.find((r) => r.id === targetRoleId) || dbState.roles[0] || currentActual;
+
+      let activePreviewId = previewRoleIdRef.current;
+      if (freshActualRole.id !== 'role-super-admin' && activePreviewId) {
+        activePreviewId = '';
+        setPreviewRoleId('');
+        setPreviewRoleHeader(null);
+      }
+
+      const previewRole =
+        freshActualRole.id === 'role-super-admin' && activePreviewId
+          ? dbState.roles.find((r) => r.id === activePreviewId)
+          : undefined;
+      const freshEffectiveRole = previewRole || freshActualRole;
+
+      const userChanged =
+        freshUser.roleId !== currentUser.roleId ||
+        freshUser.roleName !== currentUser.roleName ||
+        freshUser.fullName !== currentUser.fullName ||
+        freshUser.email !== currentUser.email ||
+        freshUser.phone !== currentUser.phone ||
+        freshUser.terminal !== currentUser.terminal ||
+        freshUser.region !== currentUser.region ||
+        freshUser.status !== currentUser.status ||
+        freshUser.avatarUrl !== currentUser.avatarUrl;
+
+      const actualChanged =
+        freshActualRole.id !== currentActual.id ||
+        freshActualRole.name !== currentActual.name ||
+        JSON.stringify(freshActualRole.permissions) !== JSON.stringify(currentActual.permissions);
+
+      const effectiveChanged =
+        freshEffectiveRole.id !== currentEffective.id ||
+        freshEffectiveRole.name !== currentEffective.name ||
+        JSON.stringify(freshEffectiveRole.permissions) !==
+          JSON.stringify(currentEffective.permissions);
+
+      setWorkspaceSession({
+        user: freshUser,
+        actualRole: freshActualRole,
+        effectiveRole: freshEffectiveRole,
+      });
+
+      if (userChanged) setUser(freshUser);
+      if (actualChanged) setActualRole(freshActualRole);
+      if (effectiveChanged) {
+        setEffectiveRole(freshEffectiveRole);
+        void loadWorkspaceData(freshEffectiveRole);
+      }
+
+      // Immediately move the user off any page whose access was revoked
+      if (!canAccessPage(freshEffectiveRole.permissions, activePageRef.current)) {
+        const firstAllowed = ALL_NAV_ITEMS.find((item) =>
+          canAccessPage(freshEffectiveRole.permissions, item.id)
+        );
+        if (firstAllowed) {
+          setActivePage(firstAllowed.id);
+        }
+      }
+
+      applyDbStateToReact(freshEffectiveRole);
+      if (canAccessPage(freshEffectiveRole.permissions, 'analytics')) {
         void apiRequest<AnalyticsPayload>('/api/analytics/summary')
           .then((res) => setAnalytics(res))
           .catch(() => {});
       }
     });
     return unsub;
-  }, [user?.id, effectiveRole?.id, applyDbStateToReact, loadWorkspaceData]);
+  }, [user?.id, applyDbStateToReact, loadWorkspaceData]);
+
+  const isDriverAccount =
+    actualRole?.id === 'role-driver' || effectiveRole?.id === 'role-driver';
+  const canSeeExactDriverLocations =
+    actualRole?.id === 'role-super-admin' ||
+    actualRole?.id === 'role-ops-director' ||
+    effectiveRole?.id === 'role-super-admin' ||
+    effectiveRole?.id === 'role-ops-director';
+
+  // Sync saved duty flag whenever a driver signs in
+  useEffect(() => {
+    if (!user || !isDriverAccount) return;
+    setDriverOnDuty(getSavedDriverDuty(user.id));
+  }, [user?.id, isDriverAccount]);
+
+  // Automatically start/stop live GPS watch for Driver role (zero extra in-app prompts)
+  useEffect(() => {
+    if (!user || !isDriverAccount) {
+      stopDriverGpsWatch();
+      setDriverGpsStatus('idle');
+      return;
+    }
+    const linkedVehicle = vehicles.find(
+      (v) =>
+        v.id === user.linkedDriverId ||
+        v.driverName.toLowerCase() === user.fullName.toLowerCase()
+    );
+    if (!driverOnDuty) {
+      stopDriverGpsWatch();
+      setDriverGpsStatus('idle');
+      if (selfDriverFix) {
+        void publishDriverLocation({
+          user,
+          linkedVehicle,
+          isOnDuty: false,
+          lat: selfDriverFix.lat,
+          lng: selfDriverFix.lng,
+          speedKmh: 0,
+          heading: selfDriverFix.heading,
+          force: true,
+        });
+      }
+      return;
+    }
+    startDriverGpsWatch({
+      user,
+      linkedVehicle,
+      onStatus: setDriverGpsStatus,
+      onFix: (fix) => {
+        setSelfDriverFix(fix);
+      },
+    });
+    return () => {
+      stopDriverGpsWatch();
+    };
+  }, [user?.id, isDriverAccount, driverOnDuty, vehicles.length]);
+
+  // Live subscription to active driver locations for Super Admin & Operations Director
+  useEffect(() => {
+    if (!user || !canSeeExactDriverLocations) {
+      setActiveDrivers([]);
+      return;
+    }
+    const unsub = subscribeActiveDriversForAdmin((list) => {
+      setActiveDrivers(list);
+    });
+    return () => unsub();
+  }, [user?.id, canSeeExactDriverLocations]);
+
+  const handleToggleDriverDuty = useCallback(() => {
+    if (!user) return;
+    setDriverOnDuty((prev) => {
+      const next = !prev;
+      saveDriverDuty(user.id, next);
+      return next;
+    });
+  }, [user?.id]);
 
   // Auto-sync offline ePOD queue when coming back online
   const handleSyncOfflineQueue = useCallback(async () => {
@@ -697,6 +899,9 @@ export default function App() {
           onChangeLocale={setLocale}
           onToggleDark={() => setThemeMode(darkMode ? 'light' : 'dark')}
           onLogout={handleLogout}
+          driverOnDuty={driverOnDuty}
+          driverGpsStatus={driverGpsStatus}
+          onToggleDriverDuty={handleToggleDriverDuty}
         />
 
         {/* Active Page Canvas — Independently scrollable with stable gutter */}
@@ -717,6 +922,20 @@ export default function App() {
               </button>
             </div>
           )}
+          {!canAccessPage(effectiveRole.permissions, activePage) ? (
+            <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D1526] px-6 py-16 text-center shadow-sm">
+              <div className="h-12 w-12 rounded-full bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 flex items-center justify-center text-amber-600 dark:text-amber-400 mb-4">
+                <ShieldAlert className="h-6 w-6" />
+              </div>
+              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-slate-100">
+                {tr(locale, 'Access Restricted')}
+              </h2>
+              <p className="mt-1.5 max-w-md text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
+                {tr(locale, 'Your role permissions have been updated. You no longer have access to this module.')}
+              </p>
+            </div>
+          ) : (
+            <>
           {activePage === 'map' && (
             <LiveMapWorkspace
               shipments={shipments}
@@ -732,6 +951,16 @@ export default function App() {
               currency={settings.currency}
               searchQuery={pageSearch.map ?? ''}
               onSearchChange={(q) => setSearchForPage('map', q)}
+              activeDrivers={
+                selfDriverFix && isDriverAccount && driverOnDuty
+                  ? [
+                      selfDriverFix,
+                      ...activeDrivers.filter((d) => d.uid !== selfDriverFix.uid),
+                    ]
+                  : activeDrivers
+              }
+              showExactDriverLocation={canSeeExactDriverLocations}
+              driverGpsStatus={isDriverAccount ? driverGpsStatus : 'idle'}
             />
           )}
 
@@ -859,6 +1088,8 @@ export default function App() {
               searchQuery={pageSearch.settings ?? ''}
               onSearchChange={(q) => setSearchForPage('settings', q)}
             />
+          )}
+            </>
           )}
           </div>
         </main>
