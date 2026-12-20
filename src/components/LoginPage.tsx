@@ -7,19 +7,11 @@ import {
   Loader2,
   Lock,
   Package,
-  ShieldCheck,
   User,
 } from 'lucide-react';
 import type { LocaleCode } from '../types/logistics.ts';
-import {
-  registerAccountWithCredentials,
-  signInWithCredentials,
-} from '../firebase.ts';
-import {
-  getWorkspaceDb,
-  saveWorkspaceSections,
-  syncUserRecordToFirestore,
-} from '../lib/firestoreWorkspace.ts';
+import { signInWithCredentials } from '../firebase.ts';
+import { getWorkspaceDb } from '../lib/firestoreWorkspace.ts';
 import { tr, translate } from '../lib/i18n.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -44,13 +36,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   externalError,
 }) => {
   const isOnline = useOnlineStatus();
-  const [setupMode, setSetupMode] = useState(false);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [fullName, setFullName] = useState('');
-  const [email, setEmail] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -80,76 +68,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       await signInWithCredentials(cleanId, password, matched?.email);
     } catch (err) {
       setError(err instanceof Error ? err.message : tr(locale, 'Authentication failed.'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const handleRegister = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    if (!isOnline) {
-      setError(tr(locale, 'You are currently offline. Connect to the internet to create an account.'));
-      return;
-    }
-    if (password.length < 6) {
-      setError(tr(locale, 'Password must be at least 6 characters.'));
-      return;
-    }
-    if (password !== confirmPassword) {
-      setError(tr(locale, 'Passwords do not match.'));
-      return;
-    }
-    const username = identifier.trim().toLowerCase() || 'admin';
-    const userEmail = email.trim().toLowerCase() || `${username}@sahanxamuul.app`;
-    const displayName = fullName.trim() || username;
-
-    setBusy(true);
-    try {
-      const fbUser = await registerAccountWithCredentials({
-        fullName: displayName,
-        username,
-        email: userEmail,
-        password,
-      });
-
-      // Upsert public profile (NO password) in workspace users directory & Firestore /users/{uid}
-      const dbState = getWorkspaceDb();
-      const nowIso = new Date().toISOString();
-      const existing = dbState.users.find(
-        (u) => u.username.toLowerCase() === username || u.email.toLowerCase() === userEmail
-      );
-      let profile = existing;
-      if (existing) {
-        existing.id = fbUser.uid;
-        existing.fullName = displayName;
-        existing.email = userEmail;
-        existing.status = 'Active';
-        existing.updatedAt = nowIso;
-      } else {
-        const superRole =
-          dbState.roles.find((r) => r.id === 'role-super-admin') || dbState.roles[0];
-        profile = {
-          id: fbUser.uid,
-          username,
-          email: userEmail,
-          fullName: displayName,
-          phone: '',
-          roleId: superRole.id,
-          roleName: superRole.name,
-          status: 'Active',
-          passwordHash: '',
-          createdAt: nowIso,
-          updatedAt: nowIso,
-        };
-        dbState.users.unshift(profile);
-      }
-      saveWorkspaceSections(dbState, ['users']);
-      if (profile) {
-        syncUserRecordToFirestore(profile, { isCreate: true });
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : tr(locale, 'Unable to create account.'));
     } finally {
       setBusy(false);
     }
@@ -215,138 +133,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
           {/* Left Panel — Username/Email & Password */}
           <div className="relative px-5 py-7 sm:px-9 sm:py-10 flex flex-col justify-center">
-            {setupMode ? (
-              <div className="w-full max-w-[384px] mx-auto">
-                <div className="text-center">
-                  <div className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] mb-2">
-                    <ShieldCheck className="h-4 w-4 shrink-0" />
-                    <span>{tr(locale, 'Create Account')}</span>
-                  </div>
-                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
-                    {tr(locale, 'Create Admin Account')}
-                  </h1>
-                  <p className="mt-2 text-[13px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                    {tr(locale, 'Set up your username, email, and password to sign in.')}
-                  </p>
-                </div>
-
-                <form onSubmit={handleRegister} className="mt-6 space-y-3.5">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="setup-fullname" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                        {tr(locale, 'Full Name')}
-                      </label>
-                      <input
-                        id="setup-fullname"
-                        type="text"
-                        required
-                        value={fullName}
-                        onChange={(e) => setFullName(e.target.value)}
-                        placeholder="Abdirahman Farah"
-                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="setup-username" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                        {tr(locale, 'Username')}
-                      </label>
-                      <input
-                        id="setup-username"
-                        type="text"
-                        required
-                        value={identifier}
-                        onChange={(e) => setIdentifier(e.target.value)}
-                        placeholder="admin"
-                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
-                      />
-                    </div>
-                  </div>
-
-                  <div>
-                    <label htmlFor="setup-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                      {tr(locale, 'Email')}
-                    </label>
-                    <input
-                      id="setup-email"
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="admin@sahanxamuul.so"
-                      dir="ltr"
-                      className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
-                    />
-                  </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label htmlFor="setup-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                        {tr(locale, 'Password')}
-                      </label>
-                      <input
-                        id="setup-password"
-                        type="password"
-                        required
-                        minLength={6}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={tr(locale, 'Min 6 chars')}
-                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
-                      />
-                    </div>
-                    <div>
-                      <label htmlFor="setup-confirm" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
-                        {tr(locale, 'Confirm')}
-                      </label>
-                      <input
-                        id="setup-confirm"
-                        type="password"
-                        required
-                        minLength={6}
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder={tr(locale, 'Repeat')}
-                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
-                      />
-                    </div>
-                  </div>
-
-                  {displayError && (
-                    <div
-                      role="alert"
-                      className="flex items-start gap-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/90 dark:border-rose-800/70 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
-                    >
-                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
-                      <span>{displayError}</span>
-                    </div>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="mt-1 w-full h-11 group inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/20 px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(15,76,129,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.985] disabled:opacity-60 disabled:cursor-not-allowed transition-all duration-150 cursor-pointer"
-                  >
-                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4 opacity-90" />}
-                    <span>{busy ? tr(locale, 'Creating...') : tr(locale, 'Create Account & Sign In')}</span>
-                    {!busy && <ArrowRight className="h-4 w-4 rtl:rotate-180 group-hover:translate-x-0.5 transition-transform duration-150" />}
-                  </button>
-                </form>
-
-                <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-white/[0.10]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSetupMode(false);
-                      setError(null);
-                    }}
-                    className="w-full py-1 text-center text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors duration-150 cursor-pointer"
-                  >
-                    {tr(locale, 'Already have an account? Sign In')}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="w-full max-w-[360px] mx-auto py-1">
+            <div className="w-full max-w-[360px] mx-auto py-1">
                 <div className="text-center">
                   <h1 className="font-display text-[35px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
                     {translate(locale, 'sign_in')}
@@ -427,21 +214,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                     </button>
                   </div>
                 </form>
-
-                <div className="mt-6 pt-4 border-t border-slate-200/80 dark:border-white/[0.10]">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSetupMode(true);
-                      setError(null);
-                    }}
-                    className="w-full py-1 text-center text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors duration-150 cursor-pointer"
-                  >
-                    {tr(locale, 'First time here? Create Admin account')}
-                  </button>
-                </div>
-              </div>
-            )}
+            </div>
           </div>
 
           {/* Right Panel — Inset Rounded Container Port Frame */}
