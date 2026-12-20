@@ -2,6 +2,7 @@ import {
   collection,
   deleteDoc,
   doc,
+  getDoc,
   limit,
   onSnapshot,
   query,
@@ -79,6 +80,9 @@ let activeUnsubscribe: Unsubscribe | null = null;
 let activeUid: string | null = null;
 let seedInFlight = false;
 let cloudSyncReady = false;
+let cloudAdminAuthorized = false;
+let adminCheckUid: string | null = null;
+let adminCheckPromise: Promise<boolean> | null = null;
 let lastSyncError: string | null = null;
 
 const changeListeners = new Set<() => void>();
@@ -349,7 +353,7 @@ function writeSectionToFirestoreInBackground(
   dbState: LogisticsDatabase
 ): void {
   const uid = auth.currentUser?.uid;
-  if (!uid) return;
+  if (!uid || !cloudAdminAuthorized) return;
 
   const ref = doc(db, 'workspaceBuckets', section);
   const content = buildSectionDataPayload(section, dbState);
@@ -530,49 +534,97 @@ function applyRemoteSnapshot(
   notifyChange();
 }
 
+async function checkCloudAdminAccess(uid: string): Promise<boolean> {
+  if (adminCheckUid === uid && adminCheckPromise) {
+    return adminCheckPromise;
+  }
+
+  adminCheckUid = uid;
+  adminCheckPromise = (async () => {
+    const current = auth.currentUser;
+    if (
+      current &&
+      current.uid === uid &&
+      current.emailVerified &&
+      current.email?.toLowerCase() === 'meta.mainacount@gmail.com'
+    ) {
+      cloudAdminAuthorized = true;
+      return true;
+    }
+    try {
+      const snap = await getDoc(doc(db, 'admins', uid));
+      const allowed = snap.exists();
+      if (adminCheckUid === uid) {
+        cloudAdminAuthorized = allowed;
+      }
+      return allowed;
+    } catch {
+      if (adminCheckUid === uid) {
+        cloudAdminAuthorized = false;
+      }
+      return false;
+    }
+  })();
+
+  return adminCheckPromise;
+}
+
 /**
- * Starts the single real-time Firestore listener (gated on verified Firebase Auth).
- * Uses localStorage instantly first, then streams real-time updates via onSnapshot.
+ * Starts the single real-time Firestore listener for authorized admins.
+ * Non-admin accounts keep working on localStorage + their own /users/{uid}
+ * document without triggering permission errors on admin-only workspaceBuckets.
  */
 export function startWorkspaceRealtimeSync(uid: string): void {
-  if (activeUnsubscribe && activeUid === uid) return;
+  if (activeUid === uid && (activeUnsubscribe || adminCheckPromise)) return;
   stopWorkspaceRealtimeSync();
 
   activeUid = uid;
   cloudSyncReady = false;
   getWorkspaceDb(); // Hydrate from localStorage immediately
 
-  const q = query(collection(db, 'workspaceBuckets'), limit(50));
-  activeUnsubscribe = onSnapshot(
-    q,
-    (snapshot) => {
-      cloudSyncReady = true;
-      setSyncError(null);
+  void checkCloudAdminAccess(uid).then((isAdmin) => {
+    if (activeUid !== uid) return;
 
-      if (snapshot.empty) {
-        if (!snapshot.metadata.fromCache) {
-          void seedFirestoreIfEmpty(uid);
-        }
-        return;
-      }
-
-      const docs = snapshot.docs.map((d) => ({
-        id: d.id,
-        data: d.data() as Record<string, unknown>,
-      }));
-      applyRemoteSnapshot(docs);
-    },
-    (error) => {
+    if (!isAdmin) {
       cloudSyncReady = false;
-      const friendly = extractFriendlyFirestoreError(error);
-      setSyncError(friendly);
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'workspaceBuckets');
-      } catch {
-        // Logged via handleFirestoreError
-      }
+      setSyncError(
+        `Local mode active. To enable cloud sync for this account, add UID "${uid}" to the admins collection in Firestore.`
+      );
+      return;
     }
-  );
+
+    const q = query(collection(db, 'workspaceBuckets'), limit(50));
+    activeUnsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        cloudSyncReady = true;
+        setSyncError(null);
+
+        if (snapshot.empty) {
+          if (!snapshot.metadata.fromCache) {
+            void seedFirestoreIfEmpty(uid);
+          }
+          return;
+        }
+
+        const docs = snapshot.docs.map((d) => ({
+          id: d.id,
+          data: d.data() as Record<string, unknown>,
+        }));
+        applyRemoteSnapshot(docs);
+      },
+      (error) => {
+        cloudSyncReady = false;
+        const friendly = extractFriendlyFirestoreError(error);
+        setSyncError(friendly);
+        try {
+          handleFirestoreError(error, OperationType.LIST, 'workspaceBuckets');
+        } catch {
+          // Logged via handleFirestoreError
+        }
+      }
+    );
+  });
 }
 
 export function stopWorkspaceRealtimeSync(): void {
@@ -582,6 +634,9 @@ export function stopWorkspaceRealtimeSync(): void {
   }
   activeUid = null;
   cloudSyncReady = false;
+  cloudAdminAuthorized = false;
+  adminCheckUid = null;
+  adminCheckPromise = null;
   existingBucketIds = new Set();
   setSyncError(null);
 }
@@ -615,62 +670,97 @@ export function syncUserRecordToFirestore(
   const actorUid = auth.currentUser?.uid;
   if (!actorUid || !isValidFirestoreId(user.id)) return;
 
-  const profileRef = doc(db, 'users', user.id);
-  const privateRef = doc(db, 'users', user.id, 'private', 'info');
-  const rulesRole = mapRoleIdToRulesRole(user.roleId);
-  const displayName = (user.fullName || user.username || 'User').slice(0, 100);
-  const terminal = (user.terminal || '').slice(0, 80);
-  const region = (user.region || '').slice(0, 80);
+  void (async () => {
+    const isAdmin = await checkCloudAdminAccess(actorUid);
+    if (!isAdmin && actorUid !== user.id) return;
 
-  const profilePayload: Record<string, unknown> = {
-    uid: user.id,
-    displayName,
-    role: rulesRole,
-    terminal,
-    region,
-    updatedAt: serverTimestamp(),
-  };
-  if (options.isCreate) {
-    profilePayload.createdAt = serverTimestamp();
-  }
+    const profileRef = doc(db, 'users', user.id);
+    const privateRef = doc(db, 'users', user.id, 'private', 'info');
+    const desiredRole = mapRoleIdToRulesRole(user.roleId);
+    const displayName = (user.fullName || user.username || 'User').slice(0, 100);
+    const terminal = (user.terminal || '').slice(0, 80);
+    const region = (user.region || '').slice(0, 80);
 
-  const privatePayload: Record<string, unknown> = {
-    uid: user.id,
-    email: (user.email || `${user.username}@sahanxamuul.app`).slice(0, 160),
-    phone: (user.phone || '').slice(0, 40),
-    updatedAt: serverTimestamp(),
-  };
-
-  void setDoc(profileRef, profilePayload, { merge: true }).catch((err) => {
     try {
-      handleFirestoreError(err, OperationType.WRITE, `users/${user.id}`);
-    } catch {
-      // Logged for diagnostics
-    }
-  });
+      const existingSnap = options.isCreate ? null : await getDoc(profileRef);
+      const docExists = existingSnap ? existingSnap.exists() : false;
 
-  void setDoc(privateRef, privatePayload, { merge: true }).catch((err) => {
+      if (!docExists) {
+        await setDoc(profileRef, {
+          uid: user.id,
+          displayName,
+          role: isAdmin ? desiredRole : 'operator',
+          terminal,
+          region,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else if (isAdmin) {
+        await setDoc(
+          profileRef,
+          {
+            displayName,
+            role: desiredRole,
+            terminal,
+            region,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      } else {
+        await setDoc(
+          profileRef,
+          {
+            displayName,
+            terminal,
+            region,
+            updatedAt: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `users/${user.id}`);
+      } catch {
+        // Logged for diagnostics
+      }
+    }
+
     try {
-      handleFirestoreError(err, OperationType.WRITE, `users/${user.id}/private/info`);
-    } catch {
-      // Logged for diagnostics
+      await setDoc(
+        privateRef,
+        {
+          uid: user.id,
+          email: (user.email || `${user.username}@sahanxamuul.app`).slice(0, 160),
+          phone: (user.phone || '').slice(0, 40),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `users/${user.id}/private/info`);
+      } catch {
+        // Logged for diagnostics
+      }
     }
-  });
 
-  if (options.grantAdminDoc && rulesRole === 'admin' && actorUid !== user.id) {
-    const adminRef = doc(db, 'admins', user.id);
-    void setDoc(adminRef, {
-      uid: user.id,
-      grantedBy: actorUid,
-      createdAt: serverTimestamp(),
-    }).catch(() => {
-      // Non-admins cannot grant /admins docs (rules reject)
-    });
-  }
+    if (isAdmin && options.grantAdminDoc && desiredRole === 'admin' && actorUid !== user.id) {
+      const adminRef = doc(db, 'admins', user.id);
+      await setDoc(adminRef, {
+        uid: user.id,
+        grantedBy: actorUid,
+        createdAt: serverTimestamp(),
+      }).catch(() => {
+        // Admin doc write failed or already exists
+      });
+    }
+  })();
 }
 
 export function deleteUserRecordFromFirestore(userId: string): void {
-  if (!auth.currentUser?.uid || !isValidFirestoreId(userId)) return;
+  if (!auth.currentUser?.uid || !cloudAdminAuthorized || !isValidFirestoreId(userId)) return;
   void deleteDoc(doc(db, 'users', userId, 'private', 'info')).catch(() => {});
   void deleteDoc(doc(db, 'users', userId)).catch((err) => {
     try {
