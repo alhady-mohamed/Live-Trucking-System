@@ -1,4 +1,4 @@
-import { auth } from '../firebase.ts';
+import { auth, provisionStaffAuthAccount } from '../firebase.ts';
 import type {
   AlertNotification,
   AlertRule,
@@ -29,11 +29,13 @@ import {
   appendAuditLog,
   appendHistoryAction,
   createClientBackupSnapshot,
+  deleteUserRecordFromFirestore,
   getWorkspaceDb,
   newEntityId,
   readClientBackupRaw,
   restoreClientBackupSnapshot,
   saveWorkspaceSections,
+  syncUserRecordToFirestore,
   toPublicUser,
   type WorkspaceSection,
 } from './firestoreWorkspace.ts';
@@ -76,7 +78,7 @@ function makeHttpError(message: string, status: number): Error & { status: numbe
 
 function requireSession(): ActiveSession {
   if (!activeSession || !auth.currentUser) {
-    throw makeHttpError('Authentication required. Please sign in with Google.', 401);
+    throw makeHttpError('Authentication required. Please sign in.', 401);
   }
   const dbState = getWorkspaceDb();
   const actualRole =
@@ -1178,9 +1180,21 @@ export async function handleLocalApiRequest<T>(
     if (dbState.users.some((u) => u.username.toLowerCase() === username || u.email.toLowerCase() === email)) {
       throw makeHttpError('A user with that username or email already exists.', 409);
     }
+    const rawPassword = str(body.password);
+    let createdUid: string | null = null;
+    if (rawPassword) {
+      if (rawPassword.length < 6) {
+        throw makeHttpError('Password must be at least 6 characters.', 400);
+      }
+      createdUid = await provisionStaffAuthAccount({
+        email,
+        password: rawPassword,
+        fullName: str(body.fullName, username),
+      });
+    }
     const role = dbState.roles.find((r) => r.id === str(body.roleId)) || dbState.roles[0];
     const user: SystemUser = {
-      id: newEntityId('usr'),
+      id: createdUid || newEntityId('usr'),
       username,
       email,
       fullName: str(body.fullName, username),
@@ -1209,6 +1223,7 @@ export async function handleLocalApiRequest<T>(
       summary: `Created personnel profile @${user.username} (${role.name}).`,
     });
     saveWorkspaceSections(dbState, ['users', 'auditLogs']);
+    syncUserRecordToFirestore(user, { isCreate: true, grantAdminDoc: true });
     return { user: toPublicUser(user) } as T;
   }
 
@@ -1245,6 +1260,7 @@ export async function handleLocalApiRequest<T>(
       summary: `Updated personnel record @${user.username}.`,
     });
     saveWorkspaceSections(dbState, ['users', 'auditLogs']);
+    syncUserRecordToFirestore(user, { grantAdminDoc: true });
     return { user: toPublicUser(user) } as T;
   }
 
@@ -1266,6 +1282,7 @@ export async function handleLocalApiRequest<T>(
       summary: `Removed personnel profile @${target?.username || id}.`,
     });
     saveWorkspaceSections(dbState, ['users', 'auditLogs']);
+    deleteUserRecordFromFirestore(id);
     return { ok: true } as T;
   }
 

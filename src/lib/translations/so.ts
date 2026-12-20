@@ -200,11 +200,9 @@ export const SO_PHRASES: Record<string, string> = {
   'Enter your username first so passkey authentication knows which account to verify.':
     'Geli magacaaga marka hore si furaha biometric uu u aqoonsado akoonkaaga.',
   'Passkey authentication failed.': 'Hubinta furaha biometric way fashilantay.',
-  'Google Sign-In failed.': 'Soo gelista Google way fashilantay.',
   'Authenticating...': 'Waa la xaqiijinayaa...',
   'Signing In...': 'Waa la soo gelayaa...',
   'Sign In to Workspace': 'Soo Gal Goobta Shaqada',
-  'Continue with Google': 'Ku sii wad Google',
   'Verify Biometric Passkey': 'Ku Xaqiiji Fure Biometric',
   'Create Super Admin & Enter Workspace': 'Abuur Maamulaha Guud & Soo Gal',
   'Username': 'Magaca Isticmaalaha',
@@ -838,17 +836,13 @@ export const SO_PHRASES: Record<string, string> = {
   'Unable to initialize Super Admin.': 'Suurtagal ma ahayn in la abuuro Maamulaha Guud.',
   'Authentication failed.': 'Xaqiijintu way fashilantay.',
   'Passkey authentication cancelled or failed.': 'Xaqiijinta furaha biometric waa la joojiyay ama way fashilantay.',
-  'Google sign-in cancelled or failed.': 'Soo-gelista Google waa la joojiyay ama way fashilantay.',
   'First-Run Workspace Setup': 'Diyaarinta Goobta Shaqada ee Ugu Horreysa',
-  'Create your local Super Admin account or sign in instantly with Google (Firebase Auth).':
-    'Abuur akoonka Maamulaha Guud ama si degdeg ah ugu soo gal Google (Firebase Auth).',
   'Work Email': 'Emailka Shaqada',
   'Min 8 chars': 'Ugu yaraan 8 xaraf',
   'Confirm': 'Xaqiiji',
   'Repeat': 'Ku celi',
   'Initializing...': 'Waa la diyaarinayaa...',
   'Create Admin & Sign In': 'Abuur Maamule & Soo Gal',
-  'Continue with Google (Firebase)': 'Ku sii wad Google (Firebase)',
   'Already have credentials? Switch to Sign In': 'Hore ma u lahayd akoon? U gudub Soo-gal',
   'Sign in with your username or work email to manage shipments and live fleet tracking.':
     'Ku soo gal magacaaga ama emailka shaqada si aad u maamusho rarka iyo la-socodka GPS.',
@@ -1100,30 +1094,20 @@ export const SO_PHRASES: Record<string, string> = {
     'Ku diiwaangeli xaqiijin biometric qalabkan si aad hal taabasho ugu soo gasho sidii',
   'Enroll Biometric Passkey': 'Diiwaangeli Fure Biometric',
   'Firebase Cloud Firestore Sync': 'Isku-xirka Firebase Cloud Firestore',
-  'Synchronize operational shipments, fleet records, load requests, inventory SKUs, and verified ePODs to Cloud Firestore via Google Auth.':
-    'Ku xir rarka, diiwaanka gaadiidka, codsiyada, bakhaarka, iyo caddeymaha ePOD kaydka Cloud Firestore.',
-  'Automatically mirrors all 9 platform pages—shipments, customers, loads, fleet, ePODs, inventory, analytics, alerts, roles, history, audits, and settings—to Cloud Firestore.':
-    'Si toos ah ayuu dhammaan 9-ka bog ee nidaamka—rarka, macaamiisha, codsiyada, gaadiidka, ePOD, bakhaarka, falanqaynta, ogeysiisyada, doorarka, taariikhda, amniga, iyo dejinta—ugu kaydiyaa Cloud Firestore.',
   'Project:': 'Mashruuca:',
   'Database:': 'Kaydka Xogta:',
-  'Google Cloud Session Connected': 'Fadhiga Google Cloud Wuu Xiran Yahay',
   'Cloud Sync Disconnected': 'Isku-xirka Cloud Waa Go’an Yahay',
   'Standby': 'Diyaar ah',
   'Signed in as': 'Ku soo galay magaca',
   ' · Last synced {0}': ' · Markii u dambeysay {0}',
   ' · Ready to push workspace': ' · Diyaar u ah in la diro',
-  'Connect a Google account to enable real-time Cloud Firestore mirroring.':
-    'Ku xir akoon Google ah si aad u suurtageliso kaydinta tooska ah ee Cloud Firestore.',
   'Synced to Firestore: {0} shipments, {1} vehicles, {2} load requests, {3} SKUs, {4} ePODs.':
     'Waxaa lala mideeyay Firestore: {0} rar, {1} gaari, {2} codsi, {3} SKU, {4} ePOD.',
   'Synced {0} Firestore collections across all pages ({1} documents written).':
     'Waxaa lala mideeyay {0} ururin Firestore ah dhammaan boggaga ({1} dukumeenti la kaydiyay).',
   'Firestore sync failed.': 'Isku-xirka Firestore wuu fashilmay.',
   'Sync Workspace': 'Midee Goobta Shaqada',
-  'Disconnected Google / Firebase Auth session.': 'Waxaa la jaray fadhiga Google / Firebase Auth.',
   'Disconnect': 'Ka Jar',
-  'Connected Firebase Google account: {0}.': 'Waxaa la xiray akoonka Firebase Google: {0}.',
-  'Connect Google Account': 'Ku Xir Akoon Google',
   'Disaster Recovery & JSON Backup Snapshots': 'Soo-celinta Xogta & Nuqullada JSON',
   'AES-256-GCM Encryption:': 'Sirta AES-256-GCM:',
   'Active (DATA_ENCRYPTION_KEY configured)': 'Shaqeyneysa (DATA_ENCRYPTION_KEY waa la dejiyay)',
@@ -1330,7 +1314,6 @@ export const SO_PHRASES: Record<string, string> = {
   'Device / User Agent': 'Qalabka / Browser-ka',
   'Search tracking code, carrier, plate, or city...': 'Raadi lambarka rarka, shirkadda, taarikada, ama magaalada...',
   'Search request code, cargo, shipper, or city...': 'Raadi lambarka codsiga, xamuulka, diraha, ama magaalada...',
-  'Google sign-in failed.': 'Soo-gelista Google way fashilantay.',
   'Copy': 'Nuqul',
   'View mode': 'Habka Muuqaalka',
   'Card View': 'Muuqaalka Kaarka',
@@ -1364,8 +1347,6 @@ export const SO_PHRASES: Record<string, string> = {
   'Create your Super Admin account to initialize the workspace.':
     'Abuur akoonkaaga Super Admin si aad u bilowdo goobta shaqada.',
   'Direct Cloud Firestore Database': 'Kaydka Tooska ah ee Cloud Firestore',
-  'Automatically mirrors all 9 platform pages into 15 dedicated Cloud Firestore collections directly from the backend—no Google sign-in required.':
-    'Si toos ah ayuu dhammaan 9-ka bog ee nidaamka ugu kaydiyaa 15 collection oo Cloud Firestore ah toos uga yimaada server-ka—iyadoo aan Google Sign-In loo baahnayn.',
   'Server-Side Firestore Sync Connected': 'Isku-xirka Server-ka ee Firestore Wuu Shaqeynayaa',
   'Firestore IAM Access Required': 'Ogolaanshaha IAM ee Firestore Ayaa Loo Baahan Yahay',
   'Checking Cloud Firestore...': 'Waa la hubinayaa Cloud Firestore...',
@@ -1377,8 +1358,6 @@ export const SO_PHRASES: Record<string, string> = {
     'Kaydinta tooska ah ee server-ku way ka shaqeyneysaa dhammaan 15-ka collection.',
   'Grant the roles/datastore.user IAM role on project {0} to enable direct server writes.':
     'Sii doorka IAM ee roles/datastore.user mashruuca {0} si server-ku si toos ah ugu qoro xogta.',
-  'Backend saves every page directly to its own Firestore collection without Google Auth.':
-    'Server-ku wuxuu bog walba si toos ah ugu kaydiyaa collection-kiisa Firestore iyadoo aan Google Auth lahayn.',
   'Sync All Collections': 'Midee Dhammaan Collections-ka',
   'New Password': 'Eray Sir Cusub',
   'Optional · min 8 chars': 'Ikhtiyaari · ugu yaraan 8 xaraf',
@@ -1616,15 +1595,4 @@ export const SO_PHRASES: Record<string, string> = {
     'Madaxii gaarka ahaa waa laga saaray. Waxaa la soo celiyay qaabkii caadiga ahaa.',
   'Custom document footer removed.': 'Hoostii gaarka ahayd waa laga saaray.',
   'Unable to remove image.': 'Lama saari karin sawirka.',
-  // Zero-IAM Client Cloud Database Sync
-  'Connect Cloud Database (Google)': 'Ku Xir Kaydka Cloud (Google)',
-  'Cloud Database Linked': 'Kaydka Cloud Waa La Xiray',
-  'Cloud Database Restored': 'Xogta Kaydka Cloud Waa La Soo Celiyay',
-  'Restore from Cloud': 'Ka Soo Celi Cloud',
-  'Synced all workspace collections to Cloud Firestore ({0}).':
-    'Dhammaan xogta goobta shaqada waxaa lala mideeyay Cloud Firestore ({0}).',
-  'Connected Google account to Cloud Firestore database.':
-    'Akoonka Google waxaa lagu xiray kaydka Cloud Firestore.',
-  'Restored latest workspace state from Cloud Firestore.':
-    'Waxaa Cloud Firestore laga soo celiyay xaaladdii ugu dambaysay ee shaqada.',
 };

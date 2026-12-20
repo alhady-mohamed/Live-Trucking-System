@@ -267,17 +267,17 @@ export default function App() {
         return;
       }
 
-      if (!fbUser.emailVerified) {
-        setAuthError('Your Google account email must be verified to access this workspace.');
-        setUser(null);
-        setAuthChecked(true);
-        return;
-      }
-
-      setAuthError(null);
       const dbState = getWorkspaceDb();
       const emailLower = (fbUser.email || '').toLowerCase();
       const matched = dbState.users.find((u) => u.email.toLowerCase() === emailLower);
+      if (matched && (matched.status === 'Locked' || matched.status === 'Disabled')) {
+        setAuthError(`This account is ${matched.status}. Contact your administrator.`);
+        setUser(null);
+        setAuthChecked(true);
+        void signOutFirebase();
+        return;
+      }
+      setAuthError(null);
       const superRole =
         dbState.roles.find((r) => r.id === 'role-super-admin') || dbState.roles[0];
       const matchedRole = matched

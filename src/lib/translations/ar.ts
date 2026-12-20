@@ -200,11 +200,9 @@ export const AR_PHRASES: Record<string, string> = {
   'Enter your username first so passkey authentication knows which account to verify.':
     'أدخل اسم المستخدم أولًا حتى يتمكن مفتاح المرور من التحقق من حسابك.',
   'Passkey authentication failed.': 'فشل التحقق بمفتاح المرور.',
-  'Google Sign-In failed.': 'فشل تسجيل الدخول عبر Google.',
   'Authenticating...': 'جارٍ التحقق...',
   'Signing In...': 'جارٍ تسجيل الدخول...',
   'Sign In to Workspace': 'تسجيل الدخول إلى مساحة العمل',
-  'Continue with Google': 'المتابعة باستخدام Google',
   'Verify Biometric Passkey': 'التحقق بمفتاح المرور الحيوي',
   'Create Super Admin & Enter Workspace': 'إنشاء المشرف العام ودخول مساحة العمل',
   'Username': 'اسم المستخدم',
@@ -837,17 +835,13 @@ export const AR_PHRASES: Record<string, string> = {
   'Unable to initialize Super Admin.': 'تعذرت تهيئة حساب المشرف العام.',
   'Authentication failed.': 'فشلت المصادقة.',
   'Passkey authentication cancelled or failed.': 'تم إلغاء أو فشل التحقق بمفتاح المرور.',
-  'Google sign-in cancelled or failed.': 'تم إلغاء أو فشل تسجيل الدخول عبر Google.',
   'First-Run Workspace Setup': 'إعداد مساحة العمل لأول مرة',
-  'Create your local Super Admin account or sign in instantly with Google (Firebase Auth).':
-    'أنشئ حساب المشرف العام المحلي أو سجل الدخول فورًا عبر Google (Firebase Auth).',
   'Work Email': 'البريد الإلكتروني للعمل',
   'Min 8 chars': '8 أحرف على الأقل',
   'Confirm': 'تأكيد',
   'Repeat': 'أعد الإدخال',
   'Initializing...': 'جارٍ التهيئة...',
   'Create Admin & Sign In': 'إنشاء المشرف والدخول',
-  'Continue with Google (Firebase)': 'المتابعة عبر Google (Firebase)',
   'Already have credentials? Switch to Sign In': 'هل لديك بيانات دخول؟ انتقل إلى تسجيل الدخول',
   'Sign in with your username or work email to manage shipments and live fleet tracking.':
     'سجل الدخول باسم المستخدم أو بريد العمل لإدارة الشحنات والتتبع المباشر للأسطول.',
@@ -1099,30 +1093,20 @@ export const AR_PHRASES: Record<string, string> = {
     'سجّل مصادقة حيوية على هذا الجهاز لتسجيل الدخول الفوري بلمسة واحدة بصفتك',
   'Enroll Biometric Passkey': 'تسجيل مفتاح مرور حيوي',
   'Firebase Cloud Firestore Sync': 'مزامنة سحابة Firebase Firestore',
-  'Synchronize operational shipments, fleet records, load requests, inventory SKUs, and verified ePODs to Cloud Firestore via Google Auth.':
-    'مزامنة الشحنات وسجلات الأسطول وطلبات الأحمال وأصناف المخزون وإيصالات ePOD مع Cloud Firestore عبر Google Auth.',
-  'Automatically mirrors all 9 platform pages—shipments, customers, loads, fleet, ePODs, inventory, analytics, alerts, roles, history, audits, and settings—to Cloud Firestore.':
-    'نسخ متطابق تلقائي لجميع صفحات المنصة التسع—الشحنات والعملاء والطلبات والأسطول وePOD والمخزون والتحليلات والتنبيهات والأدوار والسجل والتدقيق والإعدادات—إلى Cloud Firestore.',
   'Project:': 'المشروع:',
   'Database:': 'قاعدة البيانات:',
-  'Google Cloud Session Connected': 'جلسة سحابة Google متصلة',
   'Cloud Sync Disconnected': 'المزامنة السحابية غير متصلة',
   'Standby': 'في وضع الاستعداد',
   'Signed in as': 'مسجل الدخول باسم',
   ' · Last synced {0}': ' · آخر مزامنة {0}',
   ' · Ready to push workspace': ' · جاهز للمزامنة مع السحابة',
-  'Connect a Google account to enable real-time Cloud Firestore mirroring.':
-    'اربط حساب Google لتفعيل النسخ المتطابق الفوري إلى Cloud Firestore.',
   'Synced to Firestore: {0} shipments, {1} vehicles, {2} load requests, {3} SKUs, {4} ePODs.':
     'تمت المزامنة مع Firestore: {0} شحنة، {1} مركبة، {2} طلب حمل، {3} صنف مخزون، {4} إيصال ePOD.',
   'Synced {0} Firestore collections across all pages ({1} documents written).':
     'تمت مزامنة {0} مجموعة Firestore عبر جميع الصفحات ({1} مستندًا محدّثًا).',
   'Firestore sync failed.': 'فشلت مزامنة Firestore.',
   'Sync Workspace': 'مزامنة مساحة العمل',
-  'Disconnected Google / Firebase Auth session.': 'تم فصل جلسة Google / Firebase Auth.',
   'Disconnect': 'فصل الاتصال',
-  'Connected Firebase Google account: {0}.': 'تم ربط حساب Firebase Google: {0}.',
-  'Connect Google Account': 'ربط حساب Google',
   'Disaster Recovery & JSON Backup Snapshots': 'التعافي من الكوارث ولقطات النسخ الاحتياطي JSON',
   'AES-256-GCM Encryption:': 'تشفير AES-256-GCM:',
   'Active (DATA_ENCRYPTION_KEY configured)': 'نشط (تم تهيئة DATA_ENCRYPTION_KEY)',
@@ -1328,7 +1312,6 @@ export const AR_PHRASES: Record<string, string> = {
   'Device / User Agent': 'الجهاز / وكيل المستخدم',
   'Search tracking code, carrier, plate, or city...': 'ابحث برمز التتبع أو الناقل أو اللوحة أو المدينة...',
   'Search request code, cargo, shipper, or city...': 'ابحث برمز الطلب أو البضاعة أو الشاحن أو المدينة...',
-  'Google sign-in failed.': 'فشل تسجيل الدخول عبر Google.',
   'Copy': 'نسخة',
   'View mode': 'وضع العرض',
   'Card View': 'عرض البطاقات',
@@ -1362,8 +1345,6 @@ export const AR_PHRASES: Record<string, string> = {
   'Create your Super Admin account to initialize the workspace.':
     'أنشئ حساب المسؤول الأعلى لتهيئة مساحة العمل.',
   'Direct Cloud Firestore Database': 'قاعدة بيانات Cloud Firestore المباشرة',
-  'Automatically mirrors all 9 platform pages into 15 dedicated Cloud Firestore collections directly from the backend—no Google sign-in required.':
-    'نسخ متطابق تلقائي لجميع صفحات المنصة التسع في 15 مجموعة Cloud Firestore مخصصة مباشرة من الخادم دون الحاجة لتسجيل الدخول عبر Google.',
   'Server-Side Firestore Sync Connected': 'مزامنة Firestore من الخادم متصلة',
   'Firestore IAM Access Required': 'يلزم منح صلاحية IAM لـ Firestore',
   'Checking Cloud Firestore...': 'جارٍ فحص Cloud Firestore...',
@@ -1375,8 +1356,6 @@ export const AR_PHRASES: Record<string, string> = {
     'النسخ التلقائي من الخادم نشط عبر جميع المجموعات الـ 15.',
   'Grant the roles/datastore.user IAM role on project {0} to enable direct server writes.':
     'امنح دور IAM roles/datastore.user في المشروع {0} لتفعيل الكتابة المباشرة من الخادم.',
-  'Backend saves every page directly to its own Firestore collection without Google Auth.':
-    'يحفظ الخادم كل صفحة مباشرة في مجموعتها الخاصة داخل Firestore دون مصادقة Google.',
   'Sync All Collections': 'مزامنة جميع المجموعات',
   'New Password': 'كلمة مرور جديدة',
   'Optional · min 8 chars': 'اختياري · 8 أحرف على الأقل',
@@ -1614,15 +1593,4 @@ export const AR_PHRASES: Record<string, string> = {
     'تمت إزالة الرأس المخصص للمستند واستعادة الترويسة الافتراضية.',
   'Custom document footer removed.': 'تمت إزالة التذييل المخصص للمستند.',
   'Unable to remove image.': 'تعذرت إزالة الصورة.',
-  // Zero-IAM Client Cloud Database Sync
-  'Connect Cloud Database (Google)': 'ربط قاعدة البيانات السحابية (Google)',
-  'Cloud Database Linked': 'قاعدة البيانات السحابية مرتبطة',
-  'Cloud Database Restored': 'تمت استعادة قاعدة البيانات السحابية',
-  'Restore from Cloud': 'استعادة من السحابة',
-  'Synced all workspace collections to Cloud Firestore ({0}).':
-    'تمت مزامنة جميع مجموعات مساحة العمل مع Cloud Firestore ({0}).',
-  'Connected Google account to Cloud Firestore database.':
-    'تم ربط حساب Google بقاعدة بيانات Cloud Firestore.',
-  'Restored latest workspace state from Cloud Firestore.':
-    'تمت استعادة أحدث حالة لمساحة العمل من Cloud Firestore.',
 };

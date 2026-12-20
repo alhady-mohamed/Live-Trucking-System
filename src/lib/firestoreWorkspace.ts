@@ -1,5 +1,6 @@
 import {
   collection,
+  deleteDoc,
   doc,
   limit,
   onSnapshot,
@@ -348,7 +349,7 @@ function writeSectionToFirestoreInBackground(
   dbState: LogisticsDatabase
 ): void {
   const uid = auth.currentUser?.uid;
-  if (!uid || !auth.currentUser?.emailVerified) return;
+  if (!uid) return;
 
   const ref = doc(db, 'workspaceBuckets', section);
   const content = buildSectionDataPayload(section, dbState);
@@ -587,6 +588,97 @@ export function stopWorkspaceRealtimeSync(): void {
 
 export function isCloudSyncReady(): boolean {
   return cloudSyncReady;
+}
+
+function mapRoleIdToRulesRole(
+  roleId: string
+): 'operator' | 'dispatcher' | 'driver' | 'admin' {
+  if (roleId === 'role-super-admin' || roleId === 'role-ops-director') return 'admin';
+  if (roleId === 'role-lead-dispatcher') return 'dispatcher';
+  if (roleId === 'role-driver') return 'driver';
+  return 'operator';
+}
+
+function isValidFirestoreId(id: string): boolean {
+  return /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+}
+
+/**
+ * Writes a public-safe user profile into /users/{id} and isolated contact PII
+ * into /users/{id}/private/info. Passwords are NEVER stored in Firestore.
+ * If an active admin assigns an admin role, also registers /admins/{id}.
+ */
+export function syncUserRecordToFirestore(
+  user: SystemUser | PublicSystemUser,
+  options: { isCreate?: boolean; grantAdminDoc?: boolean } = {}
+): void {
+  const actorUid = auth.currentUser?.uid;
+  if (!actorUid || !isValidFirestoreId(user.id)) return;
+
+  const profileRef = doc(db, 'users', user.id);
+  const privateRef = doc(db, 'users', user.id, 'private', 'info');
+  const rulesRole = mapRoleIdToRulesRole(user.roleId);
+  const displayName = (user.fullName || user.username || 'User').slice(0, 100);
+  const terminal = (user.terminal || '').slice(0, 80);
+  const region = (user.region || '').slice(0, 80);
+
+  const profilePayload: Record<string, unknown> = {
+    uid: user.id,
+    displayName,
+    role: rulesRole,
+    terminal,
+    region,
+    updatedAt: serverTimestamp(),
+  };
+  if (options.isCreate) {
+    profilePayload.createdAt = serverTimestamp();
+  }
+
+  const privatePayload: Record<string, unknown> = {
+    uid: user.id,
+    email: (user.email || `${user.username}@sahanxamuul.app`).slice(0, 160),
+    phone: (user.phone || '').slice(0, 40),
+    updatedAt: serverTimestamp(),
+  };
+
+  void setDoc(profileRef, profilePayload, { merge: true }).catch((err) => {
+    try {
+      handleFirestoreError(err, OperationType.WRITE, `users/${user.id}`);
+    } catch {
+      // Logged for diagnostics
+    }
+  });
+
+  void setDoc(privateRef, privatePayload, { merge: true }).catch((err) => {
+    try {
+      handleFirestoreError(err, OperationType.WRITE, `users/${user.id}/private/info`);
+    } catch {
+      // Logged for diagnostics
+    }
+  });
+
+  if (options.grantAdminDoc && rulesRole === 'admin' && actorUid !== user.id) {
+    const adminRef = doc(db, 'admins', user.id);
+    void setDoc(adminRef, {
+      uid: user.id,
+      grantedBy: actorUid,
+      createdAt: serverTimestamp(),
+    }).catch(() => {
+      // Non-admins cannot grant /admins docs (rules reject)
+    });
+  }
+}
+
+export function deleteUserRecordFromFirestore(userId: string): void {
+  if (!auth.currentUser?.uid || !isValidFirestoreId(userId)) return;
+  void deleteDoc(doc(db, 'users', userId, 'private', 'info')).catch(() => {});
+  void deleteDoc(doc(db, 'users', userId)).catch((err) => {
+    try {
+      handleFirestoreError(err, OperationType.DELETE, `users/${userId}`);
+    } catch {
+      // Logged for diagnostics
+    }
+  });
 }
 
 export function appendAuditLog(

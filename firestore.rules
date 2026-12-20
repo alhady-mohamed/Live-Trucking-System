@@ -31,7 +31,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isBootstrapAdmin() ||
-        (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+        (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
 
     function isValidId(id) {
@@ -445,7 +445,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().uid == userId &&
@@ -456,7 +456,7 @@ service cloud.firestore {
           isAdmin()
         );
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(userId) &&
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
@@ -478,7 +478,7 @@ service cloud.firestore {
         allow get: if isSignedIn() && isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
         allow list: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
 
-        allow create: if isVerified() &&
+        allow create: if isSignedIn() &&
           isValidId(userId) &&
           isValidId(docId) &&
           isValidUserPrivateInfo(incoming()) &&
@@ -486,7 +486,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           (isOwner(userId) || isAdmin());
 
-        allow update: if isVerified() &&
+        allow update: if isSignedIn() &&
           isValidId(userId) &&
           isValidId(docId) &&
           isValidUserPrivateInfo(incoming()) &&
@@ -506,7 +506,7 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(uid) && (isOwner(uid) || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(uid) &&
         isValidAdminRecord(incoming()) &&
         incoming().uid == uid &&
@@ -993,7 +993,7 @@ service cloud.firestore {
       allow get: if isAdmin() && isValidId(bucketId);
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
         isValidId(bucketId) &&
         isValidWorkspaceBucket(incoming()) &&
         incoming().id == bucketId &&
@@ -1002,7 +1002,7 @@ service cloud.firestore {
         incoming().updatedAt == request.time &&
         isAdmin();
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
         isValidId(bucketId) &&
         isValidWorkspaceBucket(incoming()) &&
         incoming().id == existing().id &&

@@ -1,10 +1,11 @@
-import { getApp, getApps, initializeApp } from 'firebase/app';
+import { getApp, getApps, initializeApp, deleteApp, type FirebaseApp } from 'firebase/app';
 import {
+  createUserWithEmailAndPassword,
   getAuth,
-  GoogleAuthProvider,
   onAuthStateChanged,
-  signInWithPopup,
+  signInWithEmailAndPassword,
   signOut,
+  updateProfile,
   type Unsubscribe,
   type User,
 } from 'firebase/auth';
@@ -96,20 +97,33 @@ export function extractFriendlyFirestoreError(err: unknown): string {
       : '';
   const combined = `${code} ${raw}`.toLowerCase();
 
-  if (combined.includes('auth/popup-closed-by-user')) {
-    return 'Google sign-in popup was closed before completing authentication.';
+  if (combined.includes('auth/operation-not-allowed')) {
+    return 'Enable "Email/Password" in Firebase Console → Authentication → Sign-in method, then try again.';
   }
-  if (combined.includes('auth/popup-blocked')) {
-    return 'Browser blocked the Google sign-in popup. Please allow popups for this site and try again.';
+  if (
+    combined.includes('auth/invalid-credential') ||
+    combined.includes('auth/wrong-password') ||
+    combined.includes('auth/user-not-found')
+  ) {
+    return 'Invalid username/email or password.';
   }
-  if (combined.includes('auth/cancelled-popup-request')) {
-    return 'A Google sign-in window is already open. Please complete or close it before trying again.';
+  if (combined.includes('auth/invalid-email')) {
+    return 'Please enter a valid username or email address.';
   }
-  if (combined.includes('auth/unauthorized-domain')) {
-    return 'This preview domain is not yet authorized in Firebase Authentication.';
+  if (combined.includes('auth/email-already-in-use')) {
+    return 'An account with this email or username already exists.';
   }
-  if (combined.includes('auth/web-storage-unsupported')) {
-    return 'Third-party browser storage is blocked. Enable site storage/cookies for Google sign-in and retry.';
+  if (combined.includes('auth/weak-password')) {
+    return 'Password must be at least 6 characters.';
+  }
+  if (combined.includes('auth/too-many-requests')) {
+    return 'Too many failed attempts. Please wait a moment and try again.';
+  }
+  if (combined.includes('auth/user-disabled')) {
+    return 'This account has been disabled.';
+  }
+  if (combined.includes('auth/network-request-failed')) {
+    return 'Network error. Please check your internet connection.';
   }
 
   try {
@@ -121,7 +135,7 @@ export function extractFriendlyFirestoreError(err: unknown): string {
       ) {
         const email = parsed.authInfo?.email || auth.currentUser?.email;
         return email
-          ? `Account ${email} does not have admin permission on database ${firebaseConfig.firestoreDatabaseId}. Sign in with the project owner Google account.`
+          ? `Account ${email} does not have permission on database ${firebaseConfig.firestoreDatabaseId}.`
           : `Missing Firestore permissions on database ${firebaseConfig.firestoreDatabaseId}.`;
       }
       return parsed.error;
@@ -155,31 +169,94 @@ if (typeof window !== 'undefined' && navigator.onLine !== false) {
   void testConnection();
 }
 
-let pendingGoogleSignIn: Promise<User> | null = null;
-
-export async function signInWithGoogle(): Promise<User> {
-  if (pendingGoogleSignIn) {
-    return pendingGoogleSignIn;
+export function normalizeAuthEmail(identifier: string, fallbackEmail?: string): string {
+  const clean = identifier.trim().toLowerCase();
+  if (!clean) return '';
+  if (clean.includes('@')) return clean;
+  if (fallbackEmail && fallbackEmail.includes('@')) {
+    return fallbackEmail.trim().toLowerCase();
   }
+  const safeUser = clean.replace(/[^a-z0-9._-]/g, '');
+  return `${safeUser}@sahanxamuul.app`;
+}
 
-  const run = (async () => {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    try {
-      const cred = await signInWithPopup(auth, provider);
-      return cred.user;
-    } catch (err) {
-      if (auth.currentUser?.emailVerified) {
-        return auth.currentUser;
-      }
-      throw new Error(extractFriendlyFirestoreError(err));
-    } finally {
-      pendingGoogleSignIn = null;
+export async function signInWithCredentials(
+  identifier: string,
+  password: string,
+  resolvedEmail?: string
+): Promise<User> {
+  const authEmail = normalizeAuthEmail(identifier, resolvedEmail);
+  if (!authEmail) {
+    throw new Error('Please enter your username or email.');
+  }
+  try {
+    const cred = await signInWithEmailAndPassword(auth, authEmail, password);
+    return cred.user;
+  } catch (err) {
+    throw new Error(extractFriendlyFirestoreError(err));
+  }
+}
+
+export async function registerAccountWithCredentials(params: {
+  fullName: string;
+  username: string;
+  email?: string;
+  password: string;
+}): Promise<User> {
+  const authEmail = normalizeAuthEmail(
+    params.email && params.email.includes('@') ? params.email : params.username
+  );
+  if (!authEmail) {
+    throw new Error('Please provide a valid username or email.');
+  }
+  try {
+    const cred = await createUserWithEmailAndPassword(auth, authEmail, params.password);
+    if (params.fullName.trim()) {
+      await updateProfile(cred.user, { displayName: params.fullName.trim() });
     }
-  })();
+    return cred.user;
+  } catch (err) {
+    throw new Error(extractFriendlyFirestoreError(err));
+  }
+}
 
-  pendingGoogleSignIn = run;
-  return run;
+/**
+ * Creates a Firebase Auth account for a new staff member using a secondary app
+ * instance so the currently logged-in admin is NOT signed out.
+ * Passwords are never saved into Firestore or localStorage.
+ */
+export async function provisionStaffAuthAccount(params: {
+  email: string;
+  password: string;
+  fullName: string;
+}): Promise<string> {
+  let secondary: FirebaseApp | null = null;
+  try {
+    const name = `SahanProvision_${Date.now()}`;
+    secondary = initializeApp(firebaseConfig, name);
+    const secondaryAuth = getAuth(secondary);
+    const cred = await createUserWithEmailAndPassword(
+      secondaryAuth,
+      params.email.trim().toLowerCase(),
+      params.password
+    );
+    if (params.fullName.trim()) {
+      await updateProfile(cred.user, { displayName: params.fullName.trim() });
+    }
+    const uid = cred.user.uid;
+    await signOut(secondaryAuth);
+    return uid;
+  } catch (err) {
+    throw new Error(extractFriendlyFirestoreError(err));
+  } finally {
+    if (secondary) {
+      try {
+        await deleteApp(secondary);
+      } catch {
+        // ignore cleanup error
+      }
+    }
+  }
 }
 
 export async function signOutFirebase(): Promise<void> {

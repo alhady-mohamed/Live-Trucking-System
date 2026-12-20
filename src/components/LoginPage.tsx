@@ -2,13 +2,24 @@ import React, { useState } from 'react';
 import {
   AlertCircle,
   ArrowRight,
-  CheckCircle2,
+  Eye,
+  EyeOff,
   Loader2,
+  Lock,
   Package,
   ShieldCheck,
+  User,
 } from 'lucide-react';
 import type { LocaleCode } from '../types/logistics.ts';
-import { signInWithGoogle } from '../firebase.ts';
+import {
+  registerAccountWithCredentials,
+  signInWithCredentials,
+} from '../firebase.ts';
+import {
+  getWorkspaceDb,
+  saveWorkspaceSections,
+  syncUserRecordToFirestore,
+} from '../lib/firestoreWorkspace.ts';
 import { tr, translate } from '../lib/i18n.ts';
 import { useOnlineStatus } from '../hooks/usePWAInstall.ts';
 import { BrandLogo } from './BrandLogo.tsx';
@@ -33,20 +44,112 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   externalError,
 }) => {
   const isOnline = useOnlineStatus();
+  const [setupMode, setSetupMode] = useState(false);
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [fullName, setFullName] = useState('');
+  const [email, setEmail] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const handleGoogleSignIn = async () => {
+  const handleLogin = async (e: React.FormEvent) => {
+    e.preventDefault();
     setError(null);
     if (!isOnline) {
       setError(tr(locale, 'You are currently offline. Connect to the internet to sign in.'));
       return;
     }
+    const cleanId = identifier.trim();
+    if (!cleanId || !password) {
+      setError(tr(locale, 'Please enter your username/email and password.'));
+      return;
+    }
     setBusy(true);
     try {
-      await signInWithGoogle();
+      // Check locally cached user directory to map username -> stored email (never stores password)
+      const dbState = getWorkspaceDb();
+      const lower = cleanId.toLowerCase();
+      const matched = dbState.users.find(
+        (u) => u.username.toLowerCase() === lower || u.email.toLowerCase() === lower
+      );
+      if (matched && (matched.status === 'Locked' || matched.status === 'Disabled')) {
+        throw new Error(tr(locale, 'This account is {0}. Contact your administrator.', matched.status));
+      }
+      await signInWithCredentials(cleanId, password, matched?.email);
     } catch (err) {
-      setError(err instanceof Error ? err.message : tr(locale, 'Google sign-in failed.'));
+      setError(err instanceof Error ? err.message : tr(locale, 'Authentication failed.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    if (!isOnline) {
+      setError(tr(locale, 'You are currently offline. Connect to the internet to create an account.'));
+      return;
+    }
+    if (password.length < 6) {
+      setError(tr(locale, 'Password must be at least 6 characters.'));
+      return;
+    }
+    if (password !== confirmPassword) {
+      setError(tr(locale, 'Passwords do not match.'));
+      return;
+    }
+    const username = identifier.trim().toLowerCase() || 'admin';
+    const userEmail = email.trim().toLowerCase() || `${username}@sahanxamuul.app`;
+    const displayName = fullName.trim() || username;
+
+    setBusy(true);
+    try {
+      const fbUser = await registerAccountWithCredentials({
+        fullName: displayName,
+        username,
+        email: userEmail,
+        password,
+      });
+
+      // Upsert public profile (NO password) in workspace users directory & Firestore /users/{uid}
+      const dbState = getWorkspaceDb();
+      const nowIso = new Date().toISOString();
+      const existing = dbState.users.find(
+        (u) => u.username.toLowerCase() === username || u.email.toLowerCase() === userEmail
+      );
+      let profile = existing;
+      if (existing) {
+        existing.id = fbUser.uid;
+        existing.fullName = displayName;
+        existing.email = userEmail;
+        existing.status = 'Active';
+        existing.updatedAt = nowIso;
+      } else {
+        const superRole =
+          dbState.roles.find((r) => r.id === 'role-super-admin') || dbState.roles[0];
+        profile = {
+          id: fbUser.uid,
+          username,
+          email: userEmail,
+          fullName: displayName,
+          phone: '',
+          roleId: superRole.id,
+          roleName: superRole.name,
+          status: 'Active',
+          passwordHash: '',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        };
+        dbState.users.unshift(profile);
+      }
+      saveWorkspaceSections(dbState, ['users']);
+      if (profile) {
+        syncUserRecordToFirestore(profile, { isCreate: true });
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : tr(locale, 'Unable to create account.'));
     } finally {
       setBusy(false);
     }
@@ -110,79 +213,235 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             aria-hidden="true"
           />
 
-          {/* Left Panel — Direct Firebase Google Sign-In */}
-          <div className="relative px-5 py-8 sm:px-9 sm:py-12 flex flex-col justify-center">
-            <div className="w-full max-w-[360px] mx-auto">
-              <div className="text-center">
-                <div className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] mb-2">
-                  <ShieldCheck className="h-4 w-4 shrink-0" />
-                  <span>{tr(locale, 'Direct Cloud Access')}</span>
+          {/* Left Panel — Username/Email & Password */}
+          <div className="relative px-5 py-7 sm:px-9 sm:py-10 flex flex-col justify-center">
+            {setupMode ? (
+              <div className="w-full max-w-[384px] mx-auto">
+                <div className="text-center">
+                  <div className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] mb-2">
+                    <ShieldCheck className="h-4 w-4 shrink-0" />
+                    <span>{tr(locale, 'Create Account')}</span>
+                  </div>
+                  <h1 className="font-display text-2xl sm:text-[26px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
+                    {tr(locale, 'Create Admin Account')}
+                  </h1>
+                  <p className="mt-2 text-[13px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    {tr(locale, 'Set up your username, email, and password to sign in.')}
+                  </p>
                 </div>
-                <h1 className="font-display text-[34px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
-                  {translate(locale, 'sign_in')}
-                </h1>
-                <p className="mt-2.5 text-[13px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-[310px] mx-auto">
-                  {tr(locale, 'Sign in with your Google account to access real-time fleet tracking, shipments, and dispatch operations.')}
-                </p>
-              </div>
 
-              <div className="mt-8 space-y-4">
-                {displayError && (
-                  <div
-                    role="alert"
-                    className="flex items-start gap-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/90 dark:border-rose-800/70 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
+                <form onSubmit={handleRegister} className="mt-6 space-y-3.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="setup-fullname" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        {tr(locale, 'Full Name')}
+                      </label>
+                      <input
+                        id="setup-fullname"
+                        type="text"
+                        required
+                        value={fullName}
+                        onChange={(e) => setFullName(e.target.value)}
+                        placeholder="Abdirahman Farah"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="setup-username" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        {tr(locale, 'Username')}
+                      </label>
+                      <input
+                        id="setup-username"
+                        type="text"
+                        required
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder="admin"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="setup-email" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                      {tr(locale, 'Email')}
+                    </label>
+                    <input
+                      id="setup-email"
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="admin@sahanxamuul.so"
+                      dir="ltr"
+                      className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label htmlFor="setup-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        {tr(locale, 'Password')}
+                      </label>
+                      <input
+                        id="setup-password"
+                        type="password"
+                        required
+                        minLength={6}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={tr(locale, 'Min 6 chars')}
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
+                      />
+                    </div>
+                    <div>
+                      <label htmlFor="setup-confirm" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                        {tr(locale, 'Confirm')}
+                      </label>
+                      <input
+                        id="setup-confirm"
+                        type="password"
+                        required
+                        minLength={6}
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        placeholder={tr(locale, 'Repeat')}
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] px-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 focus:outline-none transition-all duration-150"
+                      />
+                    </div>
+                  </div>
+
+                  {displayError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/90 dark:border-rose-800/70 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
+                    >
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                      <span>{displayError}</span>
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    className="mt-1 w-full h-11 group inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/20 px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(15,76,129,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] active:scale-[0.985] disabled:opacity-60 disabled:cursor-not-allowed transition-all duration-150 cursor-pointer"
                   >
-                    <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
-                    <span>{displayError}</span>
-                  </div>
-                )}
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Lock className="h-4 w-4 opacity-90" />}
+                    <span>{busy ? tr(locale, 'Creating...') : tr(locale, 'Create Account & Sign In')}</span>
+                    {!busy && <ArrowRight className="h-4 w-4 rtl:rotate-180 group-hover:translate-x-0.5 transition-transform duration-150" />}
+                  </button>
+                </form>
 
-                <button
-                  type="button"
-                  onClick={() => void handleGoogleSignIn()}
-                  disabled={busy}
-                  className="w-full h-12 group inline-flex items-center justify-center gap-3 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/20 px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(15,76,129,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] hover:shadow-[0_16px_28px_-8px_rgba(15,76,129,0.62),inset_0_1px_0_rgba(255,255,255,0.34)] active:scale-[0.985] disabled:opacity-60 disabled:cursor-not-allowed transition-all duration-150 cursor-pointer"
-                >
-                  {busy ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <svg className="h-4 w-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                      <path
-                        fill="#FFFFFF"
-                        d="M21.35 11.1h-9.18v2.73h5.51c-.24 1.26-.96 2.33-2.04 3.04v2.52h3.3c1.93-1.78 3.04-4.4 3.04-7.5 0-.6-.05-1.18-.15-1.79z"
-                      />
-                      <path
-                        fill="#E2E8F0"
-                        d="M12.17 22c2.75 0 5.06-.91 6.75-2.46l-3.3-2.52c-.91.61-2.08.97-3.45.97-2.65 0-4.9-1.79-5.7-4.2H3.06v2.64A9.99 9.99 0 0 0 12.17 22z"
-                      />
-                      <path
-                        fill="#CBD5E1"
-                        d="M6.47 13.79a5.97 5.97 0 0 1 0-3.58V7.57H3.06a9.99 9.99 0 0 0 0 8.86l3.41-2.64z"
-                      />
-                      <path
-                        fill="#F8FAFC"
-                        d="M12.17 6.01c1.5 0 2.84.51 3.9 1.52l2.92-2.92C17.22 2.95 14.92 2 12.17 2A9.99 9.99 0 0 0 3.06 7.57l3.41 2.64c.8-2.41 3.05-4.2 5.7-4.2z"
-                      />
-                    </svg>
-                  )}
-                  <span>{busy ? tr(locale, 'Signing in...') : tr(locale, 'Continue with Google')}</span>
-                  {!busy && (
-                    <ArrowRight className="h-4 w-4 rtl:rotate-180 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform duration-150" />
-                  )}
-                </button>
-
-                <div className="pt-4 border-t border-slate-200/80 dark:border-white/[0.10] space-y-2 text-[12px] text-slate-500 dark:text-slate-400">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>{tr(locale, 'Instant local cache + real-time Cloud Firestore sync')}</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                    <span>{tr(locale, 'Protected by Firebase Authentication & Security Rules')}</span>
-                  </div>
+                <div className="mt-5 pt-4 border-t border-slate-200/80 dark:border-white/[0.10]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSetupMode(false);
+                      setError(null);
+                    }}
+                    className="w-full py-1 text-center text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors duration-150 cursor-pointer"
+                  >
+                    {tr(locale, 'Already have an account? Sign In')}
+                  </button>
                 </div>
               </div>
-            </div>
+            ) : (
+              <div className="w-full max-w-[360px] mx-auto py-1">
+                <div className="text-center">
+                  <h1 className="font-display text-[35px] font-bold tracking-tight text-slate-950 dark:text-white leading-tight text-balance">
+                    {translate(locale, 'sign_in')}
+                  </h1>
+                  <p className="mt-2 text-[13px] text-slate-500 dark:text-slate-400 leading-relaxed max-w-[310px] mx-auto">
+                    {tr(locale, 'Sign in with your username or work email to manage shipments and live fleet tracking.')}
+                  </p>
+                </div>
+
+                <form onSubmit={handleLogin} className="mt-7 space-y-4">
+                  <div>
+                    <label htmlFor="login-identifier" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                      {tr(locale, 'Username or email')}
+                    </label>
+                    <div className="relative group">
+                      <User className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-[var(--brand-primary)] dark:group-focus-within:text-[var(--brand-dark-accent)] transition-colors duration-150" />
+                      <input
+                        id="login-identifier"
+                        type="text"
+                        autoComplete="username"
+                        required
+                        value={identifier}
+                        onChange={(e) => setIdentifier(e.target.value)}
+                        placeholder={tr(locale, 'Enter your username or email')}
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] ps-10 pe-3.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label htmlFor="login-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-200 mb-1.5">
+                      {tr(locale, 'Password')}
+                    </label>
+                    <div className="relative group">
+                      <Lock className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400 group-focus-within:text-[var(--brand-primary)] dark:group-focus-within:text-[var(--brand-dark-accent)] transition-colors duration-150" />
+                      <input
+                        id="login-password"
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="current-password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full h-11 rounded-xl bg-white dark:bg-white/[0.06] border border-slate-200/90 dark:border-white/[0.12] ps-10 pe-11 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 shadow-[0_1px_2px_rgba(15,23,42,0.04)] hover:border-slate-300 dark:hover:border-white/[0.20] focus:bg-white dark:focus:bg-slate-900/90 focus:border-[var(--brand-primary)] dark:focus:border-[var(--brand-dark-accent)] focus:ring-4 focus:ring-[var(--brand-primary)]/12 dark:focus:ring-[var(--brand-dark-accent)]/15 focus:outline-none transition-all duration-150"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? tr(locale, 'Hide password') : tr(locale, 'Show password')}
+                        className="absolute end-1.5 top-1/2 -translate-y-1/2 h-8 w-8 inline-flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100/80 dark:text-slate-400 dark:hover:text-slate-200 dark:hover:bg-white/[0.08] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--brand-primary)]/30 transition-colors duration-150 cursor-pointer"
+                      >
+                        {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  {displayError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/60 border border-rose-200/90 dark:border-rose-800/70 px-3.5 py-2.5 text-xs font-medium text-rose-800 dark:text-rose-200"
+                    >
+                      <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                      <span>{displayError}</span>
+                    </div>
+                  )}
+
+                  <div className="pt-1">
+                    <button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full h-11 group inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] border border-white/20 px-5 text-sm font-semibold text-white shadow-[0_12px_24px_-8px_rgba(15,76,129,0.52),inset_0_1px_0_rgba(255,255,255,0.28)] hover:shadow-[0_16px_28px_-8px_rgba(15,76,129,0.62),inset_0_1px_0_rgba(255,255,255,0.34)] active:scale-[0.985] disabled:opacity-60 disabled:cursor-not-allowed transition-all duration-150 cursor-pointer"
+                    >
+                      {busy && <Loader2 className="h-4 w-4 animate-spin" />}
+                      <span>{busy ? tr(locale, 'Verifying...') : translate(locale, 'sign_in')}</span>
+                      {!busy && (
+                        <ArrowRight className="h-4 w-4 rtl:rotate-180 group-hover:translate-x-0.5 rtl:group-hover:-translate-x-0.5 transition-transform duration-150" />
+                      )}
+                    </button>
+                  </div>
+                </form>
+
+                <div className="mt-6 pt-4 border-t border-slate-200/80 dark:border-white/[0.10]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSetupMode(true);
+                      setError(null);
+                    }}
+                    className="w-full py-1 text-center text-xs font-medium text-slate-600 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors duration-150 cursor-pointer"
+                  >
+                    {tr(locale, 'First time here? Create Admin account')}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Right Panel — Inset Rounded Container Port Frame */}
