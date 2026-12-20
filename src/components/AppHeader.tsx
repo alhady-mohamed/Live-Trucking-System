@@ -4,7 +4,10 @@ import {
   ChevronDown,
   Eye,
   LogOut,
+  Mail,
+  MapPin,
   Menu,
+  Phone,
   Search,
   Settings,
   X,
@@ -233,29 +236,66 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
             {accountMenuOpen && (
               <div
                 role="menu"
-                className="absolute end-0 mt-2 w-64 sm:w-72 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-xl ring-1 ring-black/5 dark:ring-white/5 overflow-hidden z-50"
+                className="absolute end-0 mt-2 w-72 sm:w-80 max-w-[calc(100vw-1.5rem)] rounded-xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-xl ring-1 ring-black/5 dark:ring-white/5 overflow-hidden z-50"
               >
-                {/* Operator Identity Header */}
-                <div className="px-3.5 py-3 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-950/40 flex items-center gap-3">
-                  <span className="h-9 w-9 rounded-lg bg-[#0F4C81]/10 dark:bg-sky-500/15 border border-[#0F4C81]/15 dark:border-sky-400/20 text-[#0F4C81] dark:text-sky-300 font-display text-xs font-bold flex items-center justify-center shrink-0 overflow-hidden">
-                    {user.avatarUrl ? (
-                      <img
-                        src={user.avatarUrl}
-                        alt={user.fullName}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      initials
+                {/* Operator Identity & Details Header */}
+                <div className="px-3.5 py-3 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-950/40 space-y-2.5">
+                  <div className="flex items-center gap-3">
+                    <span className="h-10 w-10 rounded-lg bg-[#0F4C81]/10 dark:bg-sky-500/15 border border-[#0F4C81]/15 dark:border-sky-400/20 text-[#0F4C81] dark:text-sky-300 font-display text-xs font-bold flex items-center justify-center shrink-0 overflow-hidden">
+                      {user.avatarUrl ? (
+                        <img
+                          src={user.avatarUrl}
+                          alt={user.fullName}
+                          referrerPolicy="no-referrer"
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        initials
+                      )}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
+                        {user.fullName}
+                      </p>
+                      <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5 leading-tight">
+                        @{user.username} · {translateDomainValue(locale, effectiveRole.name)}
+                      </p>
+                      <div className="mt-1 flex items-center gap-1.5 text-[10.5px] font-medium text-slate-600 dark:text-slate-300">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full shrink-0 ${
+                            user.status === 'Active'
+                              ? 'bg-emerald-500'
+                              : user.status === 'Locked'
+                                ? 'bg-amber-500'
+                                : 'bg-rose-500'
+                          }`}
+                        />
+                        <span>{translateDomainValue(locale, user.status)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-2 border-t border-slate-200/70 dark:border-slate-800/70 space-y-1.5 text-[11.5px]">
+                    <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200 min-w-0">
+                      <Mail className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      <span dir="ltr" className="truncate font-medium">
+                        {user.email || '—'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 text-slate-700 dark:text-slate-200 min-w-0">
+                      <Phone className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                      <span dir="ltr" className="truncate font-mono text-[11px]">
+                        {user.phone || tr(locale, 'Not set')}
+                      </span>
+                    </div>
+                    {(user.terminal || user.region) && (
+                      <div className="flex items-center gap-2 text-slate-600 dark:text-slate-300 min-w-0">
+                        <MapPin className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                        <span className="truncate">
+                          {[user.terminal, user.region].filter(Boolean).join(', ')}
+                        </span>
+                      </div>
                     )}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-[13px] font-semibold text-slate-900 dark:text-slate-100 truncate leading-tight">
-                      {user.fullName}
-                    </p>
-                    <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5 leading-tight">
-                      @{user.username} · {translateDomainValue(locale, effectiveRole.name)}
-                    </p>
                   </div>
                 </div>
 
