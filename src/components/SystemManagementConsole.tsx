@@ -617,7 +617,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
       const isDriverRoleForSave =
         uRoleId === 'role-driver' ||
         Boolean(selectedRoleForSave?.name?.toLowerCase().includes('driver'));
-      const effectiveLinkedDriver = isDriverRoleForSave ? uLinkedDriver || undefined : undefined;
+      const effectiveLinkedDriver = isDriverRoleForSave ? uLinkedDriver : '';
       if (editingUser) {
         await apiRequest(`/api/management/users/${editingUser.id}`, {
           method: 'PATCH',

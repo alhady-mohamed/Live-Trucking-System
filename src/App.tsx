@@ -659,7 +659,7 @@ export default function App() {
               ...currentUser,
               ...toPublicUser(matchedUser),
               fullName: matchedUser.fullName || currentUser.fullName,
-              avatarUrl: matchedUser.avatarUrl || currentUser.avatarUrl,
+              avatarUrl: matchedUser.avatarUrl,
             }
           : currentUser;
 
@@ -694,7 +694,8 @@ export default function App() {
           freshUser.terminal !== currentUser.terminal ||
           freshUser.region !== currentUser.region ||
           freshUser.status !== currentUser.status ||
-          freshUser.avatarUrl !== currentUser.avatarUrl;
+          freshUser.avatarUrl !== currentUser.avatarUrl ||
+          freshUser.linkedDriverId !== currentUser.linkedDriverId;
 
         const actualChanged =
           freshActualRole.id !== currentActual.id ||

@@ -1374,8 +1374,12 @@ export async function handleLocalApiRequest<T>(
     if (body.phone !== undefined) user.phone = str(body.phone, user.phone);
     if (body.terminal !== undefined) user.terminal = str(body.terminal) || undefined;
     if (body.region !== undefined) user.region = str(body.region) || undefined;
-    if (body.linkedDriverId !== undefined) user.linkedDriverId = str(body.linkedDriverId) || undefined;
-    if (body.avatarUrl !== undefined) user.avatarUrl = str(body.avatarUrl) || undefined;
+    if (body.linkedDriverId !== undefined) {
+      user.linkedDriverId = body.linkedDriverId === null ? undefined : str(body.linkedDriverId) || undefined;
+    }
+    if (body.avatarUrl !== undefined) {
+      user.avatarUrl = body.avatarUrl === null ? undefined : str(body.avatarUrl) || undefined;
+    }
     if (body.roleId !== undefined) {
       const role = dbState.roles.find((r) => r.id === str(body.roleId));
       if (role) {
@@ -1470,6 +1474,7 @@ export async function handleLocalApiRequest<T>(
     if (role.id === 'role-super-admin') {
       throw makeHttpError('Super Admin permissions are permanently locked for safety.', 400);
     }
+    const prevRoleName = role.name;
     if (body.name !== undefined) role.name = str(body.name, role.name);
     if (body.description !== undefined) role.description = str(body.description, role.description);
     if (body.permissions) {
@@ -1477,6 +1482,18 @@ export async function handleLocalApiRequest<T>(
     }
     role.locked = false;
     role.updatedAt = nowIso;
+    const touchedSections: WorkspaceSection[] = ['roles', 'auditLogs'];
+    if (role.name !== prevRoleName) {
+      let updatedAnyUser = false;
+      for (const u of dbState.users) {
+        if (u.roleId === role.id && u.roleName !== role.name) {
+          u.roleName = role.name;
+          u.updatedAt = nowIso;
+          updatedAnyUser = true;
+        }
+      }
+      if (updatedAnyUser) touchedSections.push('users');
+    }
     appendAuditLog(dbState, {
       actionType: 'PERMISSION_CHANGE',
       status: 'Success',
@@ -1486,7 +1503,7 @@ export async function handleLocalApiRequest<T>(
       resource: `roles/${role.name}`,
       summary: `Updated role permissions for "${role.name}".`,
     });
-    saveWorkspaceSections(dbState, ['roles', 'auditLogs']);
+    saveWorkspaceSections(dbState, touchedSections);
     return { role } as T;
   }
 

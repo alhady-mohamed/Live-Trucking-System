@@ -78,6 +78,7 @@ let memoryDb: LogisticsDatabase | null = null;
 let existingBucketIds = new Set<string>();
 let activeUnsubscribe: Unsubscribe | null = null;
 let selfUserUnsubscribe: Unsubscribe | null = null;
+let selfUserPrivateUnsubscribe: Unsubscribe | null = null;
 let activeUid: string | null = null;
 let seedInFlight = false;
 let cloudSyncReady = false;
@@ -780,12 +781,90 @@ export function startWorkspaceRealtimeSync(uid: string): void {
     if (!isAdmin) {
       cloudSyncReady = false;
       setSyncError(null);
-      // Watch the signed-in user's own /users/{uid} doc so remote role changes apply live
+      // Watch the signed-in user's own /users/{uid} and /users/{uid}/private/info docs
+      // so remote edits to name, role, terminal, region, email, and phone apply live
+      const applySelfUserPatch = (patch: {
+        displayName?: string;
+        role?: string;
+        terminal?: string;
+        region?: string;
+        email?: string;
+        phone?: string;
+      }) => {
+        const dbState = getWorkspaceDb();
+        const emailLower = (auth.currentUser?.email || '').toLowerCase();
+        const existing = dbState.users.find(
+          (u) => u.id === uid || (emailLower && u.email.toLowerCase() === emailLower)
+        );
+        if (!existing) return;
+
+        let changed = false;
+
+        if (patch.role) {
+          const roleIdMap: Record<string, string> = {
+            dispatcher: 'role-lead-dispatcher',
+            driver: 'role-driver',
+            operator: 'role-customer',
+          };
+          const mappedRoleId = roleIdMap[patch.role];
+          if (mappedRoleId && existing.roleId !== mappedRoleId) {
+            const matchedRole = dbState.roles.find((r) => r.id === mappedRoleId);
+            if (matchedRole) {
+              existing.roleId = matchedRole.id;
+              existing.roleName = matchedRole.name;
+              changed = true;
+            }
+          }
+        }
+
+        if (typeof patch.displayName === 'string' && patch.displayName.trim() && existing.fullName !== patch.displayName.trim()) {
+          existing.fullName = patch.displayName.trim();
+          changed = true;
+        }
+        if (typeof patch.terminal === 'string') {
+          const nextTerminal = patch.terminal.trim() || undefined;
+          if (existing.terminal !== nextTerminal) {
+            existing.terminal = nextTerminal;
+            changed = true;
+          }
+        }
+        if (typeof patch.region === 'string') {
+          const nextRegion = patch.region.trim() || undefined;
+          if (existing.region !== nextRegion) {
+            existing.region = nextRegion;
+            changed = true;
+          }
+        }
+        if (typeof patch.email === 'string' && patch.email.trim()) {
+          const nextEmail = patch.email.trim().toLowerCase();
+          if (existing.email.toLowerCase() !== nextEmail) {
+            existing.email = nextEmail;
+            changed = true;
+          }
+        }
+        if (typeof patch.phone === 'string' && existing.phone !== patch.phone.trim()) {
+          existing.phone = patch.phone.trim();
+          changed = true;
+        }
+
+        if (changed) {
+          existing.updatedAt = new Date().toISOString();
+          writeSectionToLocalCache('users', dbState);
+          notifyChange(['users']);
+          broadcastSectionsUpdated(['users']);
+        }
+      };
+
       selfUserUnsubscribe = onSnapshot(
         doc(db, 'users', uid),
         (snap) => {
           if (activeUid !== uid || !snap.exists()) return;
-          const data = snap.data() as { role?: string; displayName?: string; terminal?: string; region?: string };
+          const data = snap.data() as {
+            role?: string;
+            displayName?: string;
+            terminal?: string;
+            region?: string;
+          };
           if (data.role === 'admin') {
             adminCheckUid = null;
             adminCheckPromise = null;
@@ -796,30 +875,22 @@ export function startWorkspaceRealtimeSync(uid: string): void {
             });
             return;
           }
-          const roleIdMap: Record<string, string> = {
-            dispatcher: 'role-lead-dispatcher',
-            driver: 'role-driver',
-            operator: 'role-customer',
-          };
-          const mappedRoleId = data.role ? roleIdMap[data.role] : undefined;
-          const dbState = getWorkspaceDb();
-          const emailLower = (auth.currentUser?.email || '').toLowerCase();
-          const existing = dbState.users.find(
-            (u) => u.id === uid || (emailLower && u.email.toLowerCase() === emailLower)
-          );
-          if (existing && mappedRoleId && existing.roleId !== mappedRoleId) {
-            const matchedRole = dbState.roles.find((r) => r.id === mappedRoleId);
-            if (matchedRole) {
-              existing.roleId = matchedRole.id;
-              existing.roleName = matchedRole.name;
-              writeSectionToLocalCache('users', dbState);
-              notifyChange(['users']);
-              broadcastSectionsUpdated(['users']);
-            }
-          }
+          applySelfUserPatch(data);
         },
         () => {
           // Ignore if /users/{uid} doesn't exist yet
+        }
+      );
+
+      selfUserPrivateUnsubscribe = onSnapshot(
+        doc(db, 'users', uid, 'private', 'info'),
+        (snap) => {
+          if (activeUid !== uid || !snap.exists()) return;
+          const data = snap.data() as { email?: string; phone?: string };
+          applySelfUserPatch(data);
+        },
+        () => {
+          // Ignore if /users/{uid}/private/info doesn't exist yet
         }
       );
       return;
@@ -867,6 +938,10 @@ export function stopWorkspaceRealtimeSync(): void {
   if (selfUserUnsubscribe) {
     selfUserUnsubscribe();
     selfUserUnsubscribe = null;
+  }
+  if (selfUserPrivateUnsubscribe) {
+    selfUserPrivateUnsubscribe();
+    selfUserPrivateUnsubscribe = null;
   }
   activeUid = null;
   cloudSyncReady = false;
