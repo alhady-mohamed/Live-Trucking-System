@@ -34,6 +34,7 @@ import {
   subscribeWorkspaceChanges,
   subscribeWorkspaceSyncError,
   toPublicUser,
+  type WorkspaceSection,
 } from './lib/firestoreWorkspace.ts';
 import {
   setWorkspaceSession,
@@ -111,6 +112,16 @@ interface AnalyticsPayload {
   shipments: Shipment[];
 }
 
+const ANALYTICS_SECTIONS = new Set<WorkspaceSection>([
+  'shipments',
+  'loadRequests',
+  'vehicles',
+  'epods',
+  'customers',
+  'roles',
+  'settings',
+]);
+
 export default function App() {
   const isOnline = useOnlineStatus();
 
@@ -163,6 +174,7 @@ export default function App() {
   const effectiveRoleRef = useRef<RolePreset | null>(null);
   const previewRoleIdRef = useRef<string>('');
   const activePageRef = useRef<RbacPageId>('map');
+  const analyticsRefreshScheduledRef = useRef(false);
 
   userRef.current = user;
   actualRoleRef.current = actualRole;
@@ -227,6 +239,26 @@ export default function App() {
     document.documentElement.dir = isRtlLocale(locale) ? 'rtl' : 'ltr';
     localStorage.setItem('sahan_locale', locale);
   }, [locale]);
+
+  // Sync appearance and language preferences immediately across open browser tabs
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === 'sahan_theme' && isValidThemeMode(event.newValue)) {
+        setThemeMode(event.newValue);
+      } else if (event.key === 'sahan_accent_color' && isValidSystemColor(event.newValue)) {
+        setSystemColor(event.newValue);
+      } else if (
+        event.key === 'sahan_locale' &&
+        event.newValue &&
+        event.newValue in LOCALE_LABELS
+      ) {
+        setLocale(event.newValue as LocaleCode);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
 
   useEffect(() => {
     if (!settings) return;
@@ -568,123 +600,147 @@ export default function App() {
     await refreshPendingQueue();
   }, [refreshPendingQueue]);
 
+  const scheduleAnalyticsRefresh = useCallback((roleToUse: RolePreset) => {
+    if (!canAccessPage(roleToUse.permissions, 'analytics')) return;
+    if (analyticsRefreshScheduledRef.current) return;
+    analyticsRefreshScheduledRef.current = true;
+    queueMicrotask(() => {
+      analyticsRefreshScheduledRef.current = false;
+      const latestRole = effectiveRoleRef.current || roleToUse;
+      if (!canAccessPage(latestRole.permissions, 'analytics')) return;
+      void apiRequest<AnalyticsPayload>('/api/analytics/summary')
+        .then((res) => setAnalytics(res))
+        .catch(() => {});
+    });
+  }, []);
+
   // Keep React UI, user role, and RBAC permissions live-synced with local writes and Firestore onSnapshot pushes
   useEffect(() => {
     if (!user || !effectiveRole) return;
     void loadWorkspaceData(effectiveRole);
-    const unsub = subscribeWorkspaceChanges(() => {
+    const unsub = subscribeWorkspaceChanges((changedSections) => {
       const currentUser = userRef.current;
       const currentActual = actualRoleRef.current;
       const currentEffective = effectiveRoleRef.current;
       if (!currentUser || !currentActual || !currentEffective) return;
 
-      const dbState = getWorkspaceDb();
-      const emailLower = currentUser.email.toLowerCase();
-      const matchedUser = dbState.users.find(
-        (u) => u.id === currentUser.id || u.email.toLowerCase() === emailLower
-      );
+      const shouldCheckIdentity =
+        !changedSections ||
+        changedSections.includes('users') ||
+        changedSections.includes('roles');
 
-      // Immediately terminate active session if account is locked or disabled
-      if (matchedUser && (matchedUser.status === 'Locked' || matchedUser.status === 'Disabled')) {
-        stopWorkspaceRealtimeSync();
-        setWorkspaceSession(null);
-        setAuthToken(null);
-        setPreviewRoleHeader(null);
-        setPreviewRoleId('');
-        setAuthError(`This account is ${matchedUser.status}. Contact your administrator.`);
-        setUser(null);
-        setActualRole(null);
-        setEffectiveRole(null);
-        void clearOfflineWorkspaceSnapshots();
-        void signOutFirebase();
-        return;
-      }
+      let freshEffectiveRole = currentEffective;
 
-      const freshUser: PublicSystemUser = matchedUser
-        ? {
-            ...currentUser,
-            ...toPublicUser(matchedUser),
-            fullName: matchedUser.fullName || currentUser.fullName,
-            avatarUrl: matchedUser.avatarUrl || currentUser.avatarUrl,
-          }
-        : currentUser;
-
-      const normalizedRoles: RolePreset[] = dbState.roles.map((r) => ({
-        ...r,
-        locked: r.id === 'role-super-admin',
-        permissions: normalizePermissionMatrix(r.permissions, r.id),
-      }));
-      const targetRoleId = matchedUser?.roleId || currentActual.id;
-      const freshActualRole =
-        normalizedRoles.find((r) => r.id === targetRoleId) || normalizedRoles[0] || currentActual;
-
-      let activePreviewId = previewRoleIdRef.current;
-      if (freshActualRole.id !== 'role-super-admin' && activePreviewId) {
-        activePreviewId = '';
-        setPreviewRoleId('');
-        setPreviewRoleHeader(null);
-      }
-
-      const previewRole =
-        freshActualRole.id === 'role-super-admin' && activePreviewId
-          ? normalizedRoles.find((r) => r.id === activePreviewId)
-          : undefined;
-      const freshEffectiveRole = previewRole || freshActualRole;
-
-      const userChanged =
-        freshUser.roleId !== currentUser.roleId ||
-        freshUser.roleName !== currentUser.roleName ||
-        freshUser.fullName !== currentUser.fullName ||
-        freshUser.email !== currentUser.email ||
-        freshUser.phone !== currentUser.phone ||
-        freshUser.terminal !== currentUser.terminal ||
-        freshUser.region !== currentUser.region ||
-        freshUser.status !== currentUser.status ||
-        freshUser.avatarUrl !== currentUser.avatarUrl;
-
-      const actualChanged =
-        freshActualRole.id !== currentActual.id ||
-        freshActualRole.name !== currentActual.name ||
-        JSON.stringify(freshActualRole.permissions) !== JSON.stringify(currentActual.permissions);
-
-      const effectiveChanged =
-        freshEffectiveRole.id !== currentEffective.id ||
-        freshEffectiveRole.name !== currentEffective.name ||
-        JSON.stringify(freshEffectiveRole.permissions) !==
-          JSON.stringify(currentEffective.permissions);
-
-      setWorkspaceSession({
-        user: freshUser,
-        actualRole: freshActualRole,
-        effectiveRole: freshEffectiveRole,
-      });
-
-      if (userChanged) setUser(freshUser);
-      if (actualChanged) setActualRole(freshActualRole);
-      if (effectiveChanged) {
-        setEffectiveRole(freshEffectiveRole);
-        void loadWorkspaceData(freshEffectiveRole);
-      }
-
-      // Immediately move the user off any page whose access was revoked
-      if (!canAccessPage(freshEffectiveRole.permissions, activePageRef.current)) {
-        const firstAllowed = ALL_NAV_ITEMS.find((item) =>
-          canAccessPage(freshEffectiveRole.permissions, item.id)
+      if (shouldCheckIdentity) {
+        const dbState = getWorkspaceDb();
+        const emailLower = currentUser.email.toLowerCase();
+        const matchedUser = dbState.users.find(
+          (u) => u.id === currentUser.id || u.email.toLowerCase() === emailLower
         );
-        if (firstAllowed) {
-          setActivePage(firstAllowed.id);
+
+        // Immediately terminate active session if account is locked or disabled
+        if (matchedUser && (matchedUser.status === 'Locked' || matchedUser.status === 'Disabled')) {
+          stopWorkspaceRealtimeSync();
+          setWorkspaceSession(null);
+          setAuthToken(null);
+          setPreviewRoleHeader(null);
+          setPreviewRoleId('');
+          setAuthError(`This account is ${matchedUser.status}. Contact your administrator.`);
+          setUser(null);
+          setActualRole(null);
+          setEffectiveRole(null);
+          void clearOfflineWorkspaceSnapshots();
+          void signOutFirebase();
+          return;
+        }
+
+        const freshUser: PublicSystemUser = matchedUser
+          ? {
+              ...currentUser,
+              ...toPublicUser(matchedUser),
+              fullName: matchedUser.fullName || currentUser.fullName,
+              avatarUrl: matchedUser.avatarUrl || currentUser.avatarUrl,
+            }
+          : currentUser;
+
+        const normalizedRoles: RolePreset[] = dbState.roles.map((r) => ({
+          ...r,
+          locked: r.id === 'role-super-admin',
+          permissions: normalizePermissionMatrix(r.permissions, r.id),
+        }));
+        const targetRoleId = matchedUser?.roleId || currentActual.id;
+        const freshActualRole =
+          normalizedRoles.find((r) => r.id === targetRoleId) || normalizedRoles[0] || currentActual;
+
+        let activePreviewId = previewRoleIdRef.current;
+        if (freshActualRole.id !== 'role-super-admin' && activePreviewId) {
+          activePreviewId = '';
+          setPreviewRoleId('');
+          setPreviewRoleHeader(null);
+        }
+
+        const previewRole =
+          freshActualRole.id === 'role-super-admin' && activePreviewId
+            ? normalizedRoles.find((r) => r.id === activePreviewId)
+            : undefined;
+        freshEffectiveRole = previewRole || freshActualRole;
+
+        const userChanged =
+          freshUser.roleId !== currentUser.roleId ||
+          freshUser.roleName !== currentUser.roleName ||
+          freshUser.fullName !== currentUser.fullName ||
+          freshUser.email !== currentUser.email ||
+          freshUser.phone !== currentUser.phone ||
+          freshUser.terminal !== currentUser.terminal ||
+          freshUser.region !== currentUser.region ||
+          freshUser.status !== currentUser.status ||
+          freshUser.avatarUrl !== currentUser.avatarUrl;
+
+        const actualChanged =
+          freshActualRole.id !== currentActual.id ||
+          freshActualRole.name !== currentActual.name ||
+          JSON.stringify(freshActualRole.permissions) !== JSON.stringify(currentActual.permissions);
+
+        const effectiveChanged =
+          freshEffectiveRole.id !== currentEffective.id ||
+          freshEffectiveRole.name !== currentEffective.name ||
+          JSON.stringify(freshEffectiveRole.permissions) !==
+            JSON.stringify(currentEffective.permissions);
+
+        setWorkspaceSession({
+          user: freshUser,
+          actualRole: freshActualRole,
+          effectiveRole: freshEffectiveRole,
+        });
+
+        if (userChanged) setUser(freshUser);
+        if (actualChanged) setActualRole(freshActualRole);
+        if (effectiveChanged) {
+          setEffectiveRole(freshEffectiveRole);
+          void loadWorkspaceData(freshEffectiveRole);
+        }
+
+        // Immediately move the user off any page whose access was revoked
+        if (!canAccessPage(freshEffectiveRole.permissions, activePageRef.current)) {
+          const firstAllowed = ALL_NAV_ITEMS.find((item) =>
+            canAccessPage(freshEffectiveRole.permissions, item.id)
+          );
+          if (firstAllowed) {
+            setActivePage(firstAllowed.id);
+          }
         }
       }
 
       applyDbStateToReact(freshEffectiveRole);
-      if (canAccessPage(freshEffectiveRole.permissions, 'analytics')) {
-        void apiRequest<AnalyticsPayload>('/api/analytics/summary')
-          .then((res) => setAnalytics(res))
-          .catch(() => {});
+
+      const shouldRefreshAnalytics =
+        !changedSections || changedSections.some((s) => ANALYTICS_SECTIONS.has(s));
+      if (shouldRefreshAnalytics) {
+        scheduleAnalyticsRefresh(freshEffectiveRole);
       }
     });
     return unsub;
-  }, [user?.id, applyDbStateToReact, loadWorkspaceData]);
+  }, [user?.id, applyDbStateToReact, loadWorkspaceData, scheduleAnalyticsRefresh]);
 
   const isDriverAccount =
     actualRole?.id === 'role-driver' || effectiveRole?.id === 'role-driver';
@@ -826,9 +882,11 @@ export default function App() {
 
   const handleWorkspaceMutation = useCallback(
     async (roleToUse: RolePreset) => {
-      await loadWorkspaceData(roleToUse);
+      applyDbStateToReact(roleToUse);
+      scheduleAnalyticsRefresh(roleToUse);
+      await refreshPendingQueue();
     },
-    [loadWorkspaceData]
+    [applyDbStateToReact, scheduleAnalyticsRefresh, refreshPendingQueue]
   );
 
   const handleSelectPage = useCallback(

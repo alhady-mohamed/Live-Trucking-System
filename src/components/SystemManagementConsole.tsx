@@ -613,6 +613,11 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     setFeedback(null);
     setUserFormError(null);
     try {
+      const selectedRoleForSave = roles.find((r) => r.id === uRoleId);
+      const isDriverRoleForSave =
+        uRoleId === 'role-driver' ||
+        Boolean(selectedRoleForSave?.name?.toLowerCase().includes('driver'));
+      const effectiveLinkedDriver = isDriverRoleForSave ? uLinkedDriver || undefined : undefined;
       if (editingUser) {
         await apiRequest(`/api/management/users/${editingUser.id}`, {
           method: 'PATCH',
@@ -625,7 +630,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
             region: uRegion.trim(),
             status: uStatus,
             avatarUrl: uAvatarUrl,
-            linkedDriverId: uLinkedDriver || undefined,
+            linkedDriverId: effectiveLinkedDriver,
             password: uPassword || undefined,
           }),
         });
@@ -643,7 +648,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
             region: uRegion.trim(),
             status: uStatus,
             avatarUrl: uAvatarUrl || undefined,
-            linkedDriverId: uLinkedDriver || undefined,
+            linkedDriverId: effectiveLinkedDriver,
             password: uPassword || undefined,
           }),
         });
@@ -1076,7 +1081,6 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                 <tr>
                   <th className="px-4 py-3 font-semibold">{tr('User & Handle')}</th>
                   <th className="px-4 py-3 font-semibold">{tr('Role')}</th>
-                  <th className="px-4 py-3 font-semibold">{tr('Terminal & Region')}</th>
                   <th className="px-4 py-3 font-semibold">{tr('Status')}</th>
                   <th className="px-4 py-3 font-semibold text-end">{tr('Actions')}</th>
                 </tr>
@@ -1084,7 +1088,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
               <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
                 {filteredUsers.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
+                    <td colSpan={4} className="px-4 py-10 text-center text-slate-500 dark:text-slate-400">
                       {tr('No user accounts match the current search or status filter.')}
                     </td>
                   </tr>
@@ -1121,9 +1125,6 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         </div>
                       </td>
                       <td className="px-4 py-3 font-medium text-slate-800 dark:text-slate-200">{u.roleName}</td>
-                      <td className="px-4 py-3 text-slate-600 dark:text-slate-400">
-                        {u.terminal || '—'} · {u.region || tr('Somalia')}
-                      </td>
                       <td className="px-4 py-3">
                         <span
                           className={`font-semibold ${
@@ -2737,6 +2738,9 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
       >
         {(() => {
           const selectedPreset = roles.find((r) => r.id === uRoleId);
+          const isDriverRoleSelected =
+            uRoleId === 'role-driver' ||
+            Boolean(selectedPreset?.name?.toLowerCase().includes('driver'));
           const cleanPreviewHandle = (uUsername || 'username').trim().replace(/^@/, '');
           const statusColorClass =
             uStatus === 'Active'
@@ -2976,7 +2980,17 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       <select
                         id="user-form-role"
                         value={uRoleId}
-                        onChange={(e) => setURoleId(e.target.value)}
+                        onChange={(e) => {
+                          const nextRoleId = e.target.value;
+                          setURoleId(nextRoleId);
+                          const nextPreset = roles.find((r) => r.id === nextRoleId);
+                          const nextIsDriver =
+                            nextRoleId === 'role-driver' ||
+                            Boolean(nextPreset?.name?.toLowerCase().includes('driver'));
+                          if (!nextIsDriver) {
+                            setULinkedDriver('');
+                          }
+                        }}
                         className="w-full h-11 appearance-none rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-9 text-sm font-medium text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all cursor-pointer"
                       >
                         {roles.map((r) => (
@@ -3049,7 +3063,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   {tr('03. Corridor Station, Phone & Fleet Assignment')}
                 </h4>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className={`grid grid-cols-1 gap-4 ${isDriverRoleSelected ? 'sm:grid-cols-2' : ''}`}>
                   <div>
                     <label
                       htmlFor="user-form-phone"
@@ -3071,88 +3085,34 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                     </div>
                   </div>
 
-                  <div>
-                    <label
-                      htmlFor="user-form-vehicle"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {tr('Linked Vehicle / Driver Unit')}
-                    </label>
-                    <div className="relative">
-                      <Truck className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                      <select
-                        id="user-form-vehicle"
-                        value={uLinkedDriver}
-                        onChange={(e) => setULinkedDriver(e.target.value)}
-                        className="w-full h-11 appearance-none rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-9 text-sm text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all cursor-pointer"
+                  {isDriverRoleSelected && (
+                    <div>
+                      <label
+                        htmlFor="user-form-vehicle"
+                        className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
                       >
-                        <option value="">{tr('None (Office / Hub Staff)')}</option>
-                        {vehicles.map((v) => (
-                          <option key={v.id} value={v.id}>
-                            {v.plateNumber} — {v.driverName}
-                          </option>
-                        ))}
-                      </select>
-                      <ChevronDown className="pointer-events-none absolute end-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                        {tr('Linked Vehicle / Driver Unit')}
+                      </label>
+                      <div className="relative">
+                        <Truck className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                        <select
+                          id="user-form-vehicle"
+                          value={uLinkedDriver}
+                          onChange={(e) => setULinkedDriver(e.target.value)}
+                          className="w-full h-11 appearance-none rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-9 text-sm text-slate-900 dark:text-slate-100 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all cursor-pointer"
+                        >
+                          <option value="">{tr('None (Office / Hub Staff)')}</option>
+                          {vehicles.map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.plateNumber} — {v.driverName}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute end-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+                      </div>
                     </div>
-                  </div>
+                  )}
 
-                  <div>
-                    <label
-                      htmlFor="user-form-terminal"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {tr('Terminal Hub')}
-                    </label>
-                    <div className="relative">
-                      <MapPin className="pointer-events-none absolute start-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
-                      <input
-                        id="user-form-terminal"
-                        type="text"
-                        list="sahan-terminal-options"
-                        value={uTerminal}
-                        onChange={(e) => setUTerminal(e.target.value)}
-                        placeholder="Muqdisho Port HQ"
-                        className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 ps-10 pe-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
-                      />
-                    </div>
-                    <datalist id="sahan-terminal-options">
-                      <option value="Muqdisho Port HQ" />
-                      <option value="Berbera Port Hub" />
-                      <option value="Bosaso Terminal" />
-                      <option value="Hargeisa Inland Depot" />
-                      <option value="Kismayo Port" />
-                      <option value="Garowe Hub" />
-                      <option value="Beledweyne Transit" />
-                    </datalist>
-                  </div>
-
-                  <div>
-                    <label
-                      htmlFor="user-form-region"
-                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5"
-                    >
-                      {tr('Operational Region')}
-                    </label>
-                    <input
-                      id="user-form-region"
-                      type="text"
-                      list="sahan-region-options"
-                      value={uRegion}
-                      onChange={(e) => setURegion(e.target.value)}
-                      placeholder="Banaadir"
-                      className="w-full h-11 rounded-xl border border-slate-200/95 dark:border-slate-700/90 bg-white dark:bg-slate-900/90 px-3.5 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 shadow-[0_1px_2px_rgba(15,23,42,0.03)] focus:border-[#0F4C81] dark:focus:border-sky-500 focus:ring-2 focus:ring-[#0F4C81]/10 dark:focus:ring-sky-500/15 focus:outline-none transition-all"
-                    />
-                    <datalist id="sahan-region-options">
-                      <option value="Banaadir" />
-                      <option value="Woqooyi Galbeed" />
-                      <option value="Bari" />
-                      <option value="Nugaal" />
-                      <option value="Jubbada Hoose" />
-                      <option value="Hiiraan" />
-                      <option value="Bay" />
-                    </datalist>
-                  </div>
                 </div>
               </div>
 

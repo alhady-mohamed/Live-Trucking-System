@@ -86,10 +86,26 @@ let adminCheckUid: string | null = null;
 let adminCheckPromise: Promise<boolean> | null = null;
 let lastSyncError: string | null = null;
 
-const changeListeners = new Set<() => void>();
+const SYNC_CHANNEL_NAME = 'sahan_xamuul_workspace_sync_v1';
+const TAB_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `tab-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+
+const lastCacheJsonBySection = new Map<WorkspaceSection, string>();
+const inFlightWritesBySection = new Map<WorkspaceSection, number>();
+const pendingStorageSections = new Set<WorkspaceSection>();
+let storageFlushScheduled = false;
+let broadcastChannel: BroadcastChannel | null = null;
+let crossTabSyncInitialized = false;
+
+type WorkspaceChangeListener = (sections?: WorkspaceSection[]) => void;
+
+const changeListeners = new Set<WorkspaceChangeListener>();
 const syncErrorListeners = new Set<(message: string | null) => void>();
 
-export function subscribeWorkspaceChanges(listener: () => void): () => void {
+export function subscribeWorkspaceChanges(listener: WorkspaceChangeListener): () => void {
+  initCrossTabSync();
   changeListeners.add(listener);
   return () => changeListeners.delete(listener);
 }
@@ -102,10 +118,10 @@ export function subscribeWorkspaceSyncError(
   return () => syncErrorListeners.delete(listener);
 }
 
-function notifyChange(): void {
+function notifyChange(sections?: WorkspaceSection[]): void {
   changeListeners.forEach((fn) => {
     try {
-      fn();
+      fn(sections);
     } catch {
       // ignore subscriber errors
     }
@@ -177,46 +193,185 @@ function cacheKeyForSection(section: WorkspaceSection): string {
   return `${CACHE_COLLECTION_PREFIX}${section}`;
 }
 
-function writeSectionToLocalCache(section: WorkspaceSection, dbState: LogisticsDatabase): void {
-  if (typeof window === 'undefined' || !window.localStorage) return;
+const ALL_WORKSPACE_SECTIONS: WorkspaceSection[] = [
+  'meta',
+  'settings',
+  'branding',
+  ...ARRAY_SECTIONS,
+];
+
+function sectionFromCacheKey(key: string): WorkspaceSection | null {
+  if (key.startsWith(CACHE_SINGLETON_PREFIX)) {
+    const raw = key.slice(CACHE_SINGLETON_PREFIX.length) as WorkspaceSection;
+    return raw === 'meta' || raw === 'settings' || raw === 'branding' ? raw : null;
+  }
+  if (key.startsWith(CACHE_COLLECTION_PREFIX)) {
+    const raw = key.slice(CACHE_COLLECTION_PREFIX.length) as WorkspaceSection;
+    return ARRAY_SECTIONS.includes(raw) ? raw : null;
+  }
+  return null;
+}
+
+function serializeSectionForCache(section: WorkspaceSection, dbState: LogisticsDatabase): string | null {
+  if (section === 'meta') {
+    return JSON.stringify(dbState.meta);
+  }
+  if (section === 'settings') {
+    return JSON.stringify(dbState.settings);
+  }
+  if (section === 'users') {
+    return JSON.stringify(dbState.users.map(sanitizeUserForStorage));
+  }
+  if (section === 'auditLogs') {
+    return JSON.stringify(dbState.auditLogs.slice(0, AUDIT_LOCAL_CAP));
+  }
+  if (section === 'branding') {
+    return JSON.stringify({
+      exportHeaderImage: dbState.settings.exportHeaderImage || '',
+      exportFooterImage: dbState.settings.exportFooterImage || '',
+    });
+  }
+  const list = dbState[section as keyof LogisticsDatabase];
+  if (Array.isArray(list)) {
+    return JSON.stringify(list.slice(0, COLLECTION_DOC_CAP));
+  }
+  return null;
+}
+
+function writeSectionToLocalCache(section: WorkspaceSection, dbState: LogisticsDatabase): boolean {
+  if (typeof window === 'undefined' || !window.localStorage) return false;
   try {
-    if (section === 'meta') {
-      localStorage.setItem(cacheKeyForSection('meta'), JSON.stringify(dbState.meta));
-    } else if (section === 'settings') {
-      localStorage.setItem(cacheKeyForSection('settings'), JSON.stringify(dbState.settings));
-    } else if (section === 'users') {
-      const cleaned = dbState.users.map(sanitizeUserForStorage);
-      localStorage.setItem(cacheKeyForSection('users'), JSON.stringify(cleaned));
-    } else if (section === 'auditLogs') {
-      const capped = dbState.auditLogs.slice(0, AUDIT_LOCAL_CAP);
-      localStorage.setItem(cacheKeyForSection('auditLogs'), JSON.stringify(capped));
-    } else if (section === 'branding') {
-      const branding = {
-        exportHeaderImage: dbState.settings.exportHeaderImage || '',
-        exportFooterImage: dbState.settings.exportFooterImage || '',
-      };
-      localStorage.setItem(cacheKeyForSection('branding'), JSON.stringify(branding));
-    } else {
-      const list = dbState[section as keyof LogisticsDatabase];
-      if (Array.isArray(list)) {
-        localStorage.setItem(
-          cacheKeyForSection(section),
-          JSON.stringify(list.slice(0, COLLECTION_DOC_CAP))
-        );
-      }
-    }
+    const serialized = serializeSectionForCache(section, dbState);
+    if (serialized === null) return false;
+    if (lastCacheJsonBySection.get(section) === serialized) return false;
+    localStorage.setItem(cacheKeyForSection(section), serialized);
+    lastCacheJsonBySection.set(section, serialized);
+    return true;
   } catch {
     // Handle storage quota gracefully without interrupting cloud sync
+    return false;
   }
 }
 
-function writeAllSectionsToLocalCache(dbState: LogisticsDatabase): void {
-  writeSectionToLocalCache('meta', dbState);
-  writeSectionToLocalCache('settings', dbState);
-  writeSectionToLocalCache('branding', dbState);
-  for (const section of ARRAY_SECTIONS) {
-    writeSectionToLocalCache(section, dbState);
+function applyLocalCacheSectionsToMemory(sections: WorkspaceSection[]): void {
+  if (typeof window === 'undefined' || !window.localStorage || !memoryDb) return;
+  const changed: WorkspaceSection[] = [];
+  const next: LogisticsDatabase = {
+    ...memoryDb,
+    meta: { ...memoryDb.meta },
+    settings: { ...memoryDb.settings },
+  };
+
+  for (const section of sections) {
+    // Never overwrite a section while this tab has an active in-flight write
+    if ((inFlightWritesBySection.get(section) ?? 0) > 0) continue;
+    const key = cacheKeyForSection(section);
+    let raw: string | null = null;
+    try {
+      raw = localStorage.getItem(key);
+    } catch {
+      continue;
+    }
+    if (!raw || lastCacheJsonBySection.get(section) === raw) continue;
+
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (section === 'meta' && parsed && typeof parsed === 'object') {
+        next.meta = { ...next.meta, ...(parsed as Partial<LogisticsDatabase['meta']>), bootstrapped: true };
+      } else if (section === 'settings' && parsed && typeof parsed === 'object') {
+        const s = parsed as Partial<SystemSettings>;
+        next.settings = {
+          ...next.settings,
+          ...s,
+          operatingHubs:
+            Array.isArray(s.operatingHubs) && s.operatingHubs.length > 0
+              ? s.operatingHubs
+              : next.settings.operatingHubs,
+        };
+      } else if (section === 'branding' && parsed && typeof parsed === 'object') {
+        const b = parsed as { exportHeaderImage?: string; exportFooterImage?: string };
+        next.settings = {
+          ...next.settings,
+          exportHeaderImage: b.exportHeaderImage || undefined,
+          exportFooterImage: b.exportFooterImage || undefined,
+        };
+      } else if (ARRAY_SECTIONS.includes(section) && Array.isArray(parsed)) {
+        if (section === 'auditLogs') {
+          next.auditLogs = (parsed as AuditLogEntry[]).slice(0, AUDIT_LOCAL_CAP);
+        } else if (section === 'users') {
+          next.users = (parsed as SystemUser[]).map(sanitizeUserForStorage);
+        } else {
+          (next as unknown as Record<string, unknown>)[section] = parsed.slice(0, COLLECTION_DOC_CAP);
+        }
+      } else {
+        continue;
+      }
+      lastCacheJsonBySection.set(section, raw);
+      changed.push(section);
+    } catch {
+      // Ignore malformed cache payloads
+    }
   }
+
+  if (changed.length > 0) {
+    memoryDb = next;
+    notifyChange(changed);
+  }
+}
+
+function broadcastSectionsUpdated(sections: WorkspaceSection[]): void {
+  if (!broadcastChannel || sections.length === 0) return;
+  try {
+    broadcastChannel.postMessage({
+      type: 'sections-updated',
+      tabId: TAB_ID,
+      sections,
+    });
+  } catch {
+    // Fallback storage event still delivers cross-tab updates
+  }
+}
+
+function initCrossTabSync(): void {
+  if (crossTabSyncInitialized || typeof window === 'undefined') return;
+  crossTabSyncInitialized = true;
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      broadcastChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+      broadcastChannel.addEventListener('message', (event: MessageEvent) => {
+        const data = event.data as
+          | { type?: string; tabId?: string; sections?: WorkspaceSection[] }
+          | undefined;
+        if (!data || data.tabId === TAB_ID || data.type !== 'sections-updated') return;
+        if (!Array.isArray(data.sections) || data.sections.length === 0) return;
+        const valid = data.sections.filter((s) => ALL_WORKSPACE_SECTIONS.includes(s));
+        if (valid.length > 0) {
+          applyLocalCacheSectionsToMemory(valid);
+        }
+      });
+    } catch {
+      broadcastChannel = null;
+    }
+  }
+
+  window.addEventListener('storage', (event: StorageEvent) => {
+    if (!event.key) return;
+    const section = sectionFromCacheKey(event.key);
+    if (!section) return;
+    pendingStorageSections.add(section);
+    if (!storageFlushScheduled) {
+      storageFlushScheduled = true;
+      queueMicrotask(() => {
+        storageFlushScheduled = false;
+        const batch = Array.from(pendingStorageSections);
+        pendingStorageSections.clear();
+        if (batch.length > 0) {
+          applyLocalCacheSectionsToMemory(batch);
+        }
+      });
+    }
+  });
 }
 
 function readJsonFromLocal<T>(key: string): T | null {
@@ -281,8 +436,15 @@ function hydrateFromLocalCache(): LogisticsDatabase {
 }
 
 export function getWorkspaceDb(): LogisticsDatabase {
+  initCrossTabSync();
   if (!memoryDb) {
     memoryDb = hydrateFromLocalCache();
+    for (const section of ALL_WORKSPACE_SECTIONS) {
+      const serialized = serializeSectionForCache(section, memoryDb);
+      if (serialized !== null) {
+        lastCacheJsonBySection.set(section, serialized);
+      }
+    }
   }
   return memoryDb;
 }
@@ -366,6 +528,8 @@ function writeSectionToFirestoreInBackground(
   }
 
   const alreadyExists = existingBucketIds.has(section);
+  inFlightWritesBySection.set(section, (inFlightWritesBySection.get(section) ?? 0) + 1);
+
   const writePromise = alreadyExists
     ? setDoc(
         ref,
@@ -397,27 +561,41 @@ function writeSectionToFirestoreInBackground(
       } catch {
         // Logged via structured handleFirestoreError for debugging; keep optimistic UI alive
       }
+    })
+    .finally(() => {
+      const remaining = (inFlightWritesBySection.get(section) ?? 1) - 1;
+      if (remaining <= 0) {
+        inFlightWritesBySection.delete(section);
+      } else {
+        inFlightWritesBySection.set(section, remaining);
+      }
     });
 }
 
 /**
  * Optimistic save: updates React/memory state + localStorage immediately,
- * then writes ONLY the touched section(s) to Cloud Firestore in the background.
+ * broadcasts instantaneously to all other open browser tabs, and writes
+ * ONLY the touched section(s) to Cloud Firestore in the background.
  */
 export function saveWorkspaceSections(
   dbState: LogisticsDatabase,
   sections: WorkspaceSection[]
 ): void {
+  initCrossTabSync();
   dbState.meta.lastUpdatedAt = new Date().toISOString();
   dbState.auditLogs = dbState.auditLogs.slice(0, AUDIT_LOCAL_CAP);
   dbState.historyActions = dbState.historyActions.slice(0, AUDIT_LOCAL_CAP);
   memoryDb = dbState;
 
   const unique = Array.from(new Set<WorkspaceSection>(['meta', ...sections]));
+  const writtenLocal: WorkspaceSection[] = [];
   for (const section of unique) {
-    writeSectionToLocalCache(section, dbState);
+    if (writeSectionToLocalCache(section, dbState)) {
+      writtenLocal.push(section);
+    }
   }
-  notifyChange();
+  notifyChange(unique);
+  broadcastSectionsUpdated(writtenLocal.length > 0 ? writtenLocal : unique);
 
   for (const section of unique) {
     writeSectionToFirestoreInBackground(section, dbState);
@@ -479,10 +657,16 @@ function applyRemoteSnapshot(
     settings: { ...current.settings },
   };
   const seen = new Set<string>();
+  const changedSections: WorkspaceSection[] = [];
 
   for (const entry of docs) {
     const section = String(entry.data.section || entry.id) as WorkspaceSection;
     seen.add(entry.id);
+
+    // Protect optimistic local edits from being briefly reverted by an older snapshot
+    if ((inFlightWritesBySection.get(section) ?? 0) > 0) {
+      continue;
+    }
 
     if (section === 'meta' && entry.data.payload && typeof entry.data.payload === 'object') {
       next.meta = {
@@ -526,13 +710,20 @@ function applyRemoteSnapshot(
       } else {
         (next as unknown as Record<string, unknown>)[section] = entry.data.items;
       }
+    } else {
+      continue;
+    }
+
+    if (writeSectionToLocalCache(section, next)) {
+      changedSections.push(section);
     }
   }
 
   existingBucketIds = seen;
-  memoryDb = next;
-  writeAllSectionsToLocalCache(next);
-  notifyChange();
+  if (changedSections.length > 0) {
+    memoryDb = next;
+    notifyChange(changedSections);
+  }
 }
 
 async function checkCloudAdminAccess(uid: string): Promise<boolean> {
@@ -588,9 +779,7 @@ export function startWorkspaceRealtimeSync(uid: string): void {
 
     if (!isAdmin) {
       cloudSyncReady = false;
-      setSyncError(
-        `Local mode active. To enable cloud sync for this account, add UID "${uid}" to the admins collection in Firestore.`
-      );
+      setSyncError(null);
       // Watch the signed-in user's own /users/{uid} doc so remote role changes apply live
       selfUserUnsubscribe = onSnapshot(
         doc(db, 'users', uid),
@@ -624,7 +813,8 @@ export function startWorkspaceRealtimeSync(uid: string): void {
               existing.roleId = matchedRole.id;
               existing.roleName = matchedRole.name;
               writeSectionToLocalCache('users', dbState);
-              notifyChange();
+              notifyChange(['users']);
+              broadcastSectionsUpdated(['users']);
             }
           }
         },
