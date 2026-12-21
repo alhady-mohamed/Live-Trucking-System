@@ -58,7 +58,7 @@ interface CustomersPortalProps {
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onDataChanged: () => void;
-  onJumpToShipment: (shipmentId: string) => void;
+  onJumpToShipment?: (shipmentId: string) => void;
 }
 
 const REQUEST_STATUS_COLORS: Record<LoadRequestStatus, string> = {
@@ -927,7 +927,7 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                                   <ClipboardCheck className="h-4 w-4" />
                                 </button>
                               )}
-                              {r.linkedShipmentId && (
+                              {r.linkedShipmentId && onJumpToShipment && (
                                 <button
                                   type="button"
                                   onClick={() => onJumpToShipment(r.linkedShipmentId!)}
@@ -1016,7 +1016,7 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                       >
                         <Eye className="h-4 w-4" />
                       </button>
-                      {r.linkedShipmentId && (
+                      {r.linkedShipmentId && onJumpToShipment && (
                         <button
                           type="button"
                           onClick={() => onJumpToShipment(r.linkedShipmentId!)}
@@ -1852,7 +1852,7 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                       <span>{tr('Review & Approve')}</span>
                     </button>
                   )}
-                  {r.linkedShipmentId && (
+                  {r.linkedShipmentId && onJumpToShipment && (
                     <button
                       type="button"
                       onClick={() => {

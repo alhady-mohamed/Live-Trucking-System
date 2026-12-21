@@ -60,7 +60,7 @@ interface FleetVehiclesPortalProps {
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onDataChanged: () => void;
-  onJumpToShipment: (shipmentId: string) => void;
+  onJumpToShipment?: (shipmentId: string) => void;
 }
 
 const AVAIL_COLOR: Record<VehicleAvailability, string> = {
@@ -785,7 +785,7 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                           <Eye className="h-3.5 w-3.5" />
                           <span>{tr('View')}</span>
                         </button>
-                        {lr.linkedShipmentId && lr.linkedTrackingCode && (
+                        {lr.linkedShipmentId && lr.linkedTrackingCode && onJumpToShipment && (
                           <button
                             type="button"
                             onClick={(e) => {
@@ -1621,7 +1621,7 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                       </button>
                     );
                   })()}
-                  {r.linkedShipmentId && (
+                  {r.linkedShipmentId && onJumpToShipment && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1790,18 +1790,24 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                       <dt className="text-slate-500 dark:text-slate-400 shrink-0">{tr('Active Shipment')}</dt>
                       <dd className="text-end">
                         {v.activeShipmentId ? (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const sid = v.activeShipmentId!;
-                              setViewingVehicle(null);
-                              onJumpToShipment(sid);
-                            }}
-                            className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F4C81] dark:text-sky-400 hover:underline cursor-pointer"
-                          >
-                            <span dir="ltr">{v.activeShipmentId}</span>
-                            <ExternalLink className="h-3 w-3" />
-                          </button>
+                          onJumpToShipment ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const sid = v.activeShipmentId!;
+                                setViewingVehicle(null);
+                                onJumpToShipment(sid);
+                              }}
+                              className="inline-flex items-center gap-1 font-mono font-semibold text-[#0F4C81] dark:text-sky-400 hover:underline cursor-pointer"
+                            >
+                              <span dir="ltr">{v.activeShipmentId}</span>
+                              <ExternalLink className="h-3 w-3" />
+                            </button>
+                          ) : (
+                            <span dir="ltr" className="font-mono font-semibold text-slate-700 dark:text-slate-300">
+                              {v.activeShipmentId}
+                            </span>
+                          )
                         ) : (
                           <span className="text-slate-400">{tr('None assigned')}</span>
                         )}

@@ -13,6 +13,8 @@ export interface RbacTabDefinition {
   controls: string;
   /** Actions that actually exist on this tab/section (defaults to all 5). */
   supportedActions?: RbacAction[];
+  /** Whether this entry renders its own visible tab on the page (defaults to true). */
+  isPageTab?: boolean;
 }
 
 export interface RbacPageDefinition {
@@ -47,6 +49,7 @@ export const RBAC_PAGES: RbacPageDefinition[] = [
         label: 'GPS Ingest & Simulation',
         controls: 'Ingest GPS Telemetry Ping and Simulate GPS Tick buttons',
         supportedActions: ['read', 'write', 'update'],
+        isPageTab: false,
       },
     ],
   },
@@ -241,6 +244,7 @@ export const RBAC_PAGES: RbacPageDefinition[] = [
         label: 'My Profile',
         controls: 'Header profile drawer, upload avatar photo, update name / password',
         supportedActions: ['read', 'write', 'update'],
+        isPageTab: false,
       },
     ],
   },
@@ -618,8 +622,11 @@ export function canAccessPage(
   matrix: RolePermissionMatrix | null | undefined,
   pageId: RbacPageId
 ): boolean {
-  if (!matrix || !matrix[pageId]) return false;
-  return Object.values(matrix[pageId]).some((tabPerms) => Boolean(tabPerms?.read));
+  const pageDef = RBAC_PAGES.find((p) => p.id === pageId);
+  if (!pageDef || !matrix) return false;
+  return pageDef.tabs.some(
+    (tab) => tab.isPageTab !== false && hasPermission(matrix, pageId, tab.id, 'read')
+  );
 }
 
 export function getAccessibleTabs(
@@ -629,7 +636,7 @@ export function getAccessibleTabs(
   const pageDef = RBAC_PAGES.find((p) => p.id === pageId);
   if (!pageDef || !matrix) return [];
   return pageDef.tabs
-    .filter((tab) => hasPermission(matrix, pageId, tab.id, 'read'))
+    .filter((tab) => tab.isPageTab !== false && hasPermission(matrix, pageId, tab.id, 'read'))
     .map((tab) => tab.id);
 }
 
@@ -644,7 +651,9 @@ export function getRolePermissionStats(matrix: RolePermissionMatrix | null | und
     let tabReadCount = 0;
     for (const tab of page.tabs) {
       if (hasPermission(matrix, page.id, tab.id, 'read')) {
-        pageHasRead = true;
+        if (tab.isPageTab !== false) {
+          pageHasRead = true;
+        }
         tabReadCount += 1;
       }
       for (const action of RBAC_ACTIONS) {

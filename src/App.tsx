@@ -831,6 +831,29 @@ export default function App() {
     [loadWorkspaceData]
   );
 
+  const handleSelectPage = useCallback(
+    (page: RbacPageId) => {
+      if (effectiveRole && !canAccessPage(effectiveRole.permissions, page)) {
+        return;
+      }
+      setActivePage(page);
+    },
+    [effectiveRole]
+  );
+
+  // Continuously redirect away from any page whose access is revoked
+  useEffect(() => {
+    if (!effectiveRole) return;
+    if (!canAccessPage(effectiveRole.permissions, activePage)) {
+      const firstAllowed = ALL_NAV_ITEMS.find((item) =>
+        canAccessPage(effectiveRole.permissions, item.id)
+      );
+      if (firstAllowed && firstAllowed.id !== activePage) {
+        setActivePage(firstAllowed.id);
+      }
+    }
+  }, [effectiveRole, activePage]);
+
   // Public Tracking Portal View (no login required)
   if (publicTrackCode !== null) {
     return (
@@ -896,7 +919,7 @@ export default function App() {
         user={user}
         unreadAlerts={unreadAlerts}
         mobileMenuOpen={mobileMenuOpen}
-        onSelectPage={setActivePage}
+        onSelectPage={handleSelectPage}
         onCloseMobileMenu={() => setMobileMenuOpen(false)}
       />
 
@@ -915,7 +938,7 @@ export default function App() {
           searchQuery={pageSearch[activePage] ?? ''}
           onSearchChange={(q) => setSearchForPage(activePage, q)}
           onOpenMobileMenu={() => setMobileMenuOpen(true)}
-          onSelectPage={setActivePage}
+          onSelectPage={handleSelectPage}
           onChangePreviewRole={(roleId) => void handleChangePreviewRole(roleId)}
           onChangeLocale={setLocale}
           onToggleDark={() => setThemeMode(darkMode ? 'light' : 'dark')}
@@ -994,10 +1017,14 @@ export default function App() {
               currency={settings.currency}
               highlightedRequestId={highlightedRequestId}
               onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
-              onJumpToShipment={(id) => {
-                setSelectedShipmentId(id);
-                setActivePage('map');
-              }}
+              onJumpToShipment={
+                canAccessPage(effectiveRole.permissions, 'map')
+                  ? (id) => {
+                      setSelectedShipmentId(id);
+                      handleSelectPage('map');
+                    }
+                  : undefined
+              }
               searchQuery={pageSearch.customers ?? ''}
               onSearchChange={(q) => setSearchForPage('customers', q)}
             />
@@ -1015,10 +1042,14 @@ export default function App() {
               permissions={effectiveRole.permissions}
               currency={settings.currency}
               onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
-              onJumpToShipment={(id) => {
-                setSelectedShipmentId(id);
-                setActivePage('map');
-              }}
+              onJumpToShipment={
+                canAccessPage(effectiveRole.permissions, 'map')
+                  ? (id) => {
+                      setSelectedShipmentId(id);
+                      handleSelectPage('map');
+                    }
+                  : undefined
+              }
               searchQuery={pageSearch.fleet ?? ''}
               onSearchChange={(q) => setSearchForPage('fleet', q)}
             />
@@ -1066,14 +1097,22 @@ export default function App() {
               alertRules={alertRules}
               permissions={effectiveRole.permissions}
               onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
-              onJumpToShipment={(id) => {
-                setSelectedShipmentId(id);
-                setActivePage('map');
-              }}
-              onJumpToLoadRequest={(reqId) => {
-                setHighlightedRequestId(reqId);
-                setActivePage('customers');
-              }}
+              onJumpToShipment={
+                canAccessPage(effectiveRole.permissions, 'map')
+                  ? (id) => {
+                      setSelectedShipmentId(id);
+                      handleSelectPage('map');
+                    }
+                  : undefined
+              }
+              onJumpToLoadRequest={
+                canAccessPage(effectiveRole.permissions, 'customers')
+                  ? (reqId) => {
+                      setHighlightedRequestId(reqId);
+                      handleSelectPage('customers');
+                    }
+                  : undefined
+              }
               searchQuery={pageSearch.notifications ?? ''}
               onSearchChange={(q) => setSearchForPage('notifications', q)}
             />

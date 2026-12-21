@@ -49,8 +49,8 @@ interface NotificationsPageProps {
   searchQuery?: string;
   onSearchChange?: (query: string) => void;
   onDataChanged: () => void;
-  onJumpToShipment: (shipmentId: string) => void;
-  onJumpToLoadRequest: (loadRequestId: string) => void;
+  onJumpToShipment?: (shipmentId: string) => void;
+  onJumpToLoadRequest?: (loadRequestId: string) => void;
 }
 
 type FeedbackState = {
@@ -738,7 +738,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
 
                     {/* Row Actions */}
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
-                      {n.shipmentId && (
+                      {n.shipmentId && onJumpToShipment && (
                         <button
                           type="button"
                           onClick={() => onJumpToShipment(n.shipmentId!)}
@@ -748,7 +748,7 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                           <span>{tr('View on Map')}</span>
                         </button>
                       )}
-                      {n.loadRequestId && (
+                      {n.loadRequestId && onJumpToLoadRequest && (
                         <button
                           type="button"
                           onClick={() => onJumpToLoadRequest(n.loadRequestId!)}

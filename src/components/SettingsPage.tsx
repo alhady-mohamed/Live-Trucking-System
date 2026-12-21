@@ -690,7 +690,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       )}
 
       {/* TAB 1: COMPANY PROFILE & WORKFLOW RULES (Firestore Collections) */}
-      {activeTab === 'company' && (
+      {activeTab === 'company' && canReadGeneral && (
         <CompanyWorkflowTab
           settings={settings}
           operatingHubs={operatingHubs}
@@ -713,7 +713,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       )}
 
       {/* TAB 2: OPERATING REGIONS & SHIPPING CITIES (Firestore Collections) */}
-      {activeTab === 'regions_cities' && (
+      {activeTab === 'regions_cities' && canReadRegions && (
         <RegionsCitiesTab
           regions={regionsList}
           cities={operatingHubs}
@@ -734,7 +734,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       )}
 
       {/* TAB 3: APPEARANCE (THEME, SYSTEM COLORS, LANGUAGES) */}
-      {activeTab === 'appearance' && (
+      {activeTab === 'appearance' && canReadAppearance && (
         <div className="space-y-6">
           {/* Section A: Theme Mode (Light / Dark / System) */}
           <section className="grid grid-cols-1 xl:grid-cols-12 gap-5 xl:gap-8 items-start">
@@ -1047,7 +1047,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       )}
 
       {/* TAB 4: DISASTER RECOVERY & ENCRYPTED JSON BACKUPS */}
-      {activeTab === 'cloud_backups' && (
+      {activeTab === 'cloud_backups' && canBackupsRead && (
         <div className="space-y-6">
           {canBackupsRead && (
             <>
