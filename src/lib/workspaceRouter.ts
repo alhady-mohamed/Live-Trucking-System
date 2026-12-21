@@ -106,7 +106,7 @@ function requireSession(): ActiveSession {
         ...activeSession.user,
         ...toPublicUser(latestUserRecord),
         fullName: latestUserRecord.fullName || activeSession.user.fullName,
-        avatarUrl: latestUserRecord.avatarUrl || activeSession.user.avatarUrl,
+        avatarUrl: latestUserRecord.avatarUrl,
       }
     : activeSession.user;
   const targetRoleId = latestUserRecord?.roleId || activeSession.actualRole.id;
@@ -1653,7 +1653,14 @@ export async function handleLocalApiRequest<T>(
   // ---------------- PROFILE ----------------
   if (method === 'PATCH' && cleanPath === '/api/profile') {
     const session = requirePerm('settings', 'security', 'update');
-    const record = dbState.users.find((u) => u.id === session.user.id);
+    const sessionEmail = session.user.email.toLowerCase();
+    const sessionUsername = session.user.username.toLowerCase();
+    const record =
+      dbState.users.find((u) => u.id === session.user.id) ||
+      (sessionEmail ? dbState.users.find((u) => u.email.toLowerCase() === sessionEmail) : undefined) ||
+      (sessionUsername && sessionUsername !== 'admin'
+        ? dbState.users.find((u) => u.username.toLowerCase() === sessionUsername)
+        : undefined);
     if (record) {
       if (body.fullName !== undefined) record.fullName = str(body.fullName, record.fullName);
       if (body.phone !== undefined) record.phone = str(body.phone, record.phone);
@@ -1664,11 +1671,12 @@ export async function handleLocalApiRequest<T>(
             !hasPermission(session.effectiveRole.permissions, 'settings', 'security', 'update')) {
           throw makeHttpError('You do not have permission to update profile photo.', 403);
         }
-        record.avatarUrl = str(body.avatarUrl) || undefined;
+        record.avatarUrl = body.avatarUrl === null ? undefined : str(body.avatarUrl) || undefined;
       }
       record.updatedAt = nowIso;
       session.user = toPublicUser(record);
       saveWorkspaceSections(dbState, ['users']);
+      syncUserRecordToFirestore(record);
       return { user: session.user } as T;
     }
     session.user = {

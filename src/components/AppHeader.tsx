@@ -84,7 +84,12 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
     actualRole?.id === 'role-driver' || effectiveRole.id === 'role-driver';
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [langMenuOpen, setLangMenuOpen] = useState(false);
+  const [avatarError, setAvatarError] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setAvatarError(false);
+  }, [user.avatarUrl]);
 
   useEffect(() => {
     if (!accountMenuOpen) return;
@@ -123,6 +128,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
   const canViewNotifications = canAccessPage(effectiveRole.permissions, 'notifications');
   const canViewSettings = canAccessPage(effectiveRole.permissions, 'settings');
   const initials = getUserInitials(user.fullName);
+  const showAvatar = Boolean(user.avatarUrl && !avatarError);
 
   return (
     <>
@@ -214,18 +220,19 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
               aria-expanded={accountMenuOpen}
               aria-haspopup="menu"
               aria-label={tr(locale, 'Account menu')}
-              className={`h-9 inline-flex items-center gap-2 rounded-full border ps-1.5 pe-2.5 transition-colors cursor-pointer shrink-0 ${
+              className={`h-9 inline-flex items-center gap-2 rounded-full border ps-1 pe-2.5 transition-colors cursor-pointer shrink-0 ${
                 accountMenuOpen
                   ? 'border-[var(--brand-primary)] dark:border-[var(--brand-dark-accent)] bg-slate-50 dark:bg-slate-900'
                   : 'border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700'
               }`}
             >
-              <span className="h-6 w-6 rounded-full bg-[var(--brand-primary)] text-white font-display text-[10px] font-bold flex items-center justify-center shrink-0 overflow-hidden">
-                {user.avatarUrl ? (
+              <span className="h-7 w-7 rounded-full bg-[var(--brand-primary)] text-white font-display text-[10px] font-bold flex items-center justify-center shrink-0 overflow-hidden ring-1 ring-slate-200/80 dark:ring-slate-700/80">
+                {showAvatar ? (
                   <img
                     src={user.avatarUrl}
                     alt={user.fullName}
                     referrerPolicy="no-referrer"
+                    onError={() => setAvatarError(true)}
                     className="h-full w-full object-cover"
                   />
                 ) : (
@@ -250,12 +257,13 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                 {/* Operator Identity & Details Header */}
                 <div className="px-3.5 py-3 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-950/40 space-y-2.5">
                   <div className="flex items-center gap-3">
-                    <span className="h-10 w-10 rounded-lg bg-[#0F4C81]/10 dark:bg-sky-500/15 border border-[#0F4C81]/15 dark:border-sky-400/20 text-[#0F4C81] dark:text-sky-300 font-display text-xs font-bold flex items-center justify-center shrink-0 overflow-hidden">
-                      {user.avatarUrl ? (
+                    <span className="h-10 w-10 rounded-full bg-[#0F4C81]/10 dark:bg-sky-500/15 border border-[#0F4C81]/15 dark:border-sky-400/20 text-[#0F4C81] dark:text-sky-300 font-display text-xs font-bold flex items-center justify-center shrink-0 overflow-hidden">
+                      {showAvatar ? (
                         <img
                           src={user.avatarUrl}
                           alt={user.fullName}
                           referrerPolicy="no-referrer"
+                          onError={() => setAvatarError(true)}
                           className="h-full w-full object-cover"
                         />
                       ) : (
@@ -267,7 +275,7 @@ export const AppHeader: React.FC<AppHeaderProps> = ({
                         {user.fullName}
                       </p>
                       <p className="text-[11px] font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5 leading-tight">
-                        @{user.username} · {translateDomainValue(locale, effectiveRole.name)}
+                        @{user.username} · {translateDomainValue(locale, previewRoleId ? effectiveRole.name : user.roleName || effectiveRole.name)}
                       </p>
                       <div className="mt-1 flex items-center gap-1.5 text-[10.5px] font-medium text-slate-600 dark:text-slate-300">
                         <span

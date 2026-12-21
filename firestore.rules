@@ -530,8 +530,8 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
         isValidId(userId) &&
         isValidUserProfile(incoming()) &&
-        incoming().uid == existing().uid &&
-        incoming().createdAt == existing().createdAt &&
+        (!('uid' in existing()) || incoming().uid == existing().uid) &&
+        (!('createdAt' in existing()) || incoming().createdAt == existing().createdAt) &&
         incoming().updatedAt == request.time &&
         (
           isAdmin() ||
@@ -561,7 +561,7 @@ service cloud.firestore {
           isValidId(userId) &&
           isValidId(docId) &&
           isValidUserPrivateInfo(incoming()) &&
-          incoming().uid == existing().uid &&
+          (!('uid' in existing()) || incoming().uid == existing().uid) &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['email', 'phone', 'preferredLocale', 'updatedAt']) &&
           (isOwner(userId) || isAdmin());

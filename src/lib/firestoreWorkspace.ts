@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromServer,
   limit,
   onSnapshot,
   query,
@@ -793,62 +794,99 @@ export function startWorkspaceRealtimeSync(uid: string): void {
       }) => {
         const dbState = getWorkspaceDb();
         const emailLower = (auth.currentUser?.email || '').toLowerCase();
-        const existing = dbState.users.find(
+        const roleIdMap: Record<string, string> = {
+          dispatcher: 'role-lead-dispatcher',
+          driver: 'role-driver',
+          operator: 'role-customer',
+        };
+        const mappedRoleId = patch.role ? roleIdMap[patch.role] : undefined;
+        const matchedRole = mappedRoleId
+          ? dbState.roles.find((r) => r.id === mappedRoleId)
+          : undefined;
+
+        const existingIndex = dbState.users.findIndex(
           (u) => u.id === uid || (emailLower && u.email.toLowerCase() === emailLower)
         );
-        if (!existing) return;
 
-        let changed = false;
-
-        if (patch.role) {
-          const roleIdMap: Record<string, string> = {
-            dispatcher: 'role-lead-dispatcher',
-            driver: 'role-driver',
-            operator: 'role-customer',
+        if (existingIndex === -1) {
+          const fallbackRole =
+            matchedRole || dbState.roles.find((r) => r.id === 'role-customer') || dbState.roles[0];
+          const nextEmail = (patch.email || auth.currentUser?.email || '').trim().toLowerCase();
+          const nowIso = new Date().toISOString();
+          const created: SystemUser = {
+            id: uid,
+            username: nextEmail.split('@')[0] || 'user',
+            email: nextEmail,
+            fullName:
+              (typeof patch.displayName === 'string' && patch.displayName.trim()) ||
+              auth.currentUser?.displayName ||
+              'User',
+            phone: typeof patch.phone === 'string' ? patch.phone.trim() : '',
+            roleId: fallbackRole.id,
+            roleName: fallbackRole.name,
+            status: 'Active',
+            terminal: typeof patch.terminal === 'string' ? patch.terminal.trim() || undefined : undefined,
+            region: typeof patch.region === 'string' ? patch.region.trim() || undefined : undefined,
+            avatarUrl: auth.currentUser?.photoURL || undefined,
+            passwordHash: '',
+            createdAt: nowIso,
+            updatedAt: nowIso,
           };
-          const mappedRoleId = roleIdMap[patch.role];
-          if (mappedRoleId && existing.roleId !== mappedRoleId) {
-            const matchedRole = dbState.roles.find((r) => r.id === mappedRoleId);
-            if (matchedRole) {
-              existing.roleId = matchedRole.id;
-              existing.roleName = matchedRole.name;
-              changed = true;
-            }
-          }
+          dbState.users = [created, ...dbState.users];
+          writeSectionToLocalCache('users', dbState);
+          notifyChange(['users']);
+          broadcastSectionsUpdated(['users']);
+          return;
         }
 
-        if (typeof patch.displayName === 'string' && patch.displayName.trim() && existing.fullName !== patch.displayName.trim()) {
-          existing.fullName = patch.displayName.trim();
+        const prev = dbState.users[existingIndex];
+        const next: SystemUser = { ...prev };
+        let changed = false;
+
+        if (matchedRole && prev.roleId !== matchedRole.id) {
+          next.roleId = matchedRole.id;
+          next.roleName = matchedRole.name;
+          changed = true;
+        }
+        if (
+          typeof patch.displayName === 'string' &&
+          patch.displayName.trim() &&
+          prev.fullName !== patch.displayName.trim()
+        ) {
+          next.fullName = patch.displayName.trim();
           changed = true;
         }
         if (typeof patch.terminal === 'string') {
           const nextTerminal = patch.terminal.trim() || undefined;
-          if (existing.terminal !== nextTerminal) {
-            existing.terminal = nextTerminal;
+          if (prev.terminal !== nextTerminal) {
+            next.terminal = nextTerminal;
             changed = true;
           }
         }
         if (typeof patch.region === 'string') {
           const nextRegion = patch.region.trim() || undefined;
-          if (existing.region !== nextRegion) {
-            existing.region = nextRegion;
+          if (prev.region !== nextRegion) {
+            next.region = nextRegion;
             changed = true;
           }
         }
         if (typeof patch.email === 'string' && patch.email.trim()) {
           const nextEmail = patch.email.trim().toLowerCase();
-          if (existing.email.toLowerCase() !== nextEmail) {
-            existing.email = nextEmail;
+          if (prev.email.toLowerCase() !== nextEmail) {
+            next.email = nextEmail;
             changed = true;
           }
         }
-        if (typeof patch.phone === 'string' && existing.phone !== patch.phone.trim()) {
-          existing.phone = patch.phone.trim();
+        if (typeof patch.phone === 'string' && prev.phone !== patch.phone.trim()) {
+          next.phone = patch.phone.trim();
           changed = true;
         }
 
         if (changed) {
-          existing.updatedAt = new Date().toISOString();
+          next.updatedAt = new Date().toISOString();
+          const updatedUsers = dbState.users.slice();
+          updatedUsers[existingIndex] = next;
+          dbState.users = updatedUsers;
           writeSectionToLocalCache('users', dbState);
           notifyChange(['users']);
           broadcastSectionsUpdated(['users']);
@@ -993,11 +1031,18 @@ export function syncUserRecordToFirestore(
     const region = (user.region || '').slice(0, 80);
 
     try {
-      const existingSnap = options.isCreate ? null : await getDoc(profileRef);
+      let existingSnap = null;
+      if (!options.isCreate) {
+        try {
+          existingSnap = await getDocFromServer(profileRef);
+        } catch {
+          existingSnap = await getDoc(profileRef);
+        }
+      }
       const docExists = existingSnap ? existingSnap.exists() : false;
 
       if (!docExists) {
-        await setDoc(profileRef, {
+        const createPayload = {
           uid: user.id,
           displayName,
           role: isAdmin ? desiredRole : 'operator',
@@ -1005,19 +1050,49 @@ export function syncUserRecordToFirestore(
           region,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        };
+        try {
+          await setDoc(profileRef, createPayload);
+        } catch (createErr) {
+          // If the doc already exists on the server (e.g. options.isCreate or stale cache),
+          // retry cleanly as an update preserving the server document's uid and createdAt.
+          if (isAdmin) {
+            const serverSnap = await getDocFromServer(profileRef).catch(() => null);
+            if (serverSnap && serverSnap.exists()) {
+              const serverData = serverSnap.data() as Record<string, unknown>;
+              await setDoc(profileRef, {
+                uid:
+                  typeof serverData.uid === 'string' && isValidFirestoreId(serverData.uid)
+                    ? serverData.uid
+                    : user.id,
+                displayName,
+                role: desiredRole,
+                terminal,
+                region,
+                createdAt: serverData.createdAt ?? serverTimestamp(),
+                updatedAt: serverTimestamp(),
+              });
+            } else {
+              throw createErr;
+            }
+          } else {
+            throw createErr;
+          }
+        }
       } else if (isAdmin) {
-        await setDoc(
-          profileRef,
-          {
-            displayName,
-            role: desiredRole,
-            terminal,
-            region,
-            updatedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
+        const existingData = existingSnap?.data() as Record<string, unknown> | undefined;
+        await setDoc(profileRef, {
+          uid:
+            typeof existingData?.uid === 'string' && isValidFirestoreId(existingData.uid)
+              ? existingData.uid
+              : user.id,
+          displayName,
+          role: desiredRole,
+          terminal,
+          region,
+          createdAt: existingData?.createdAt ?? serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
       } else {
         await setDoc(
           profileRef,

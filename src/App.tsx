@@ -18,12 +18,14 @@ import type {
   RolePreset,
   Shipment,
   SystemSettings,
+  SystemUser,
 } from './types/logistics.ts';
 import {
   setAuthToken,
   setPreviewRoleHeader,
 } from './lib/api.ts';
 import {
+  auth,
   signOutFirebase,
   subscribeFirebaseAuth,
 } from './firebase.ts';
@@ -121,6 +123,23 @@ const ANALYTICS_SECTIONS = new Set<WorkspaceSection>([
   'roles',
   'settings',
 ]);
+
+function findMatchingSystemUser(
+  users: SystemUser[],
+  target: { id?: string; email?: string; username?: string }
+): SystemUser | undefined {
+  const emailLower = (target.email || '').trim().toLowerCase();
+  const usernameLower = (target.username || '').trim().toLowerCase();
+  const fbEmailLower = (auth.currentUser?.email || '').trim().toLowerCase();
+  return (
+    (target.id ? users.find((u) => u.id === target.id) : undefined) ||
+    (emailLower ? users.find((u) => u.email.toLowerCase() === emailLower) : undefined) ||
+    (fbEmailLower ? users.find((u) => u.email.toLowerCase() === fbEmailLower) : undefined) ||
+    (usernameLower && usernameLower !== 'admin'
+      ? users.find((u) => u.username.toLowerCase() === usernameLower)
+      : undefined)
+  );
+}
 
 export default function App() {
   const isOnline = useOnlineStatus();
@@ -338,7 +357,10 @@ export default function App() {
 
       const dbState = getWorkspaceDb();
       const emailLower = (fbUser.email || '').toLowerCase();
-      const matched = dbState.users.find((u) => u.email.toLowerCase() === emailLower);
+      const matched = findMatchingSystemUser(dbState.users, {
+        id: fbUser.uid,
+        email: emailLower,
+      });
       if (matched && (matched.status === 'Locked' || matched.status === 'Disabled')) {
         setAuthError(`This account is ${matched.status}. Contact your administrator.`);
         setUser(null);
@@ -543,7 +565,16 @@ export default function App() {
           .then((res) => {
             setSystemUsers(res.users);
             setRoles(res.roles);
-            setUser((prev) => (prev ? res.users.find((u) => u.id === prev.id) ?? prev : prev));
+            setUser((prev) => {
+              if (!prev) return prev;
+              const match =
+                res.users.find((u) => u.id === prev.id) ||
+                res.users.find((u) => u.email.toLowerCase() === prev.email.toLowerCase()) ||
+                (prev.username && prev.username.toLowerCase() !== 'admin'
+                  ? res.users.find((u) => u.username.toLowerCase() === prev.username.toLowerCase())
+                  : undefined);
+              return match ?? prev;
+            });
             void cacheOfflineSnapshot('management_users', res);
           })
           .catch(async () => {
@@ -614,15 +645,131 @@ export default function App() {
     });
   }, []);
 
+  const syncIdentityFromDb = useCallback((): RolePreset | null => {
+    const currentUser = userRef.current;
+    const currentActual = actualRoleRef.current;
+    const currentEffective = effectiveRoleRef.current;
+    if (!currentUser || !currentActual || !currentEffective) return null;
+
+    const dbState = getWorkspaceDb();
+    const matchedUser = findMatchingSystemUser(dbState.users, currentUser);
+
+    // Immediately terminate active session if account is locked or disabled
+    if (matchedUser && (matchedUser.status === 'Locked' || matchedUser.status === 'Disabled')) {
+      stopWorkspaceRealtimeSync();
+      setWorkspaceSession(null);
+      setAuthToken(null);
+      setPreviewRoleHeader(null);
+      setPreviewRoleId('');
+      setAuthError(`This account is ${matchedUser.status}. Contact your administrator.`);
+      setUser(null);
+      setActualRole(null);
+      setEffectiveRole(null);
+      void clearOfflineWorkspaceSnapshots();
+      void signOutFirebase();
+      return null;
+    }
+
+    const fbPhotoFallback =
+      matchedUser &&
+      auth.currentUser &&
+      (auth.currentUser.uid === matchedUser.id ||
+        (auth.currentUser.email || '').toLowerCase() === matchedUser.email.toLowerCase())
+        ? auth.currentUser.photoURL || undefined
+        : undefined;
+    const freshUser: PublicSystemUser = matchedUser
+      ? {
+          ...currentUser,
+          ...toPublicUser(matchedUser),
+          fullName: matchedUser.fullName || currentUser.fullName,
+          avatarUrl: matchedUser.avatarUrl || fbPhotoFallback,
+        }
+      : currentUser;
+
+    const normalizedRoles: RolePreset[] = dbState.roles.map((r) => ({
+      ...r,
+      locked: r.id === 'role-super-admin',
+      permissions: normalizePermissionMatrix(r.permissions, r.id),
+    }));
+    const targetRoleId = matchedUser?.roleId || currentActual.id;
+    const freshActualRole =
+      normalizedRoles.find((r) => r.id === targetRoleId) || normalizedRoles[0] || currentActual;
+
+    let activePreviewId = previewRoleIdRef.current;
+    if (freshActualRole.id !== 'role-super-admin' && activePreviewId) {
+      activePreviewId = '';
+      setPreviewRoleId('');
+      setPreviewRoleHeader(null);
+    }
+
+    const previewRole =
+      freshActualRole.id === 'role-super-admin' && activePreviewId
+        ? normalizedRoles.find((r) => r.id === activePreviewId)
+        : undefined;
+    const freshEffectiveRole = previewRole || freshActualRole;
+
+    const userChanged =
+      freshUser.roleId !== currentUser.roleId ||
+      freshUser.roleName !== currentUser.roleName ||
+      freshUser.fullName !== currentUser.fullName ||
+      freshUser.username !== currentUser.username ||
+      freshUser.email !== currentUser.email ||
+      freshUser.phone !== currentUser.phone ||
+      freshUser.terminal !== currentUser.terminal ||
+      freshUser.region !== currentUser.region ||
+      freshUser.status !== currentUser.status ||
+      freshUser.avatarUrl !== currentUser.avatarUrl ||
+      freshUser.linkedDriverId !== currentUser.linkedDriverId ||
+      freshUser.updatedAt !== currentUser.updatedAt;
+
+    const actualChanged =
+      freshActualRole.id !== currentActual.id ||
+      freshActualRole.name !== currentActual.name ||
+      JSON.stringify(freshActualRole.permissions) !== JSON.stringify(currentActual.permissions);
+
+    const effectiveChanged =
+      freshEffectiveRole.id !== currentEffective.id ||
+      freshEffectiveRole.name !== currentEffective.name ||
+      JSON.stringify(freshEffectiveRole.permissions) !==
+        JSON.stringify(currentEffective.permissions);
+
+    userRef.current = freshUser;
+    actualRoleRef.current = freshActualRole;
+    effectiveRoleRef.current = freshEffectiveRole;
+
+    setWorkspaceSession({
+      user: freshUser,
+      actualRole: freshActualRole,
+      effectiveRole: freshEffectiveRole,
+    });
+
+    if (userChanged) setUser(freshUser);
+    if (actualChanged) setActualRole(freshActualRole);
+    if (effectiveChanged) {
+      setEffectiveRole(freshEffectiveRole);
+      void loadWorkspaceData(freshEffectiveRole);
+    }
+
+    // Immediately move the user off any page whose access was revoked
+    if (!canAccessPage(freshEffectiveRole.permissions, activePageRef.current)) {
+      const firstAllowed = ALL_NAV_ITEMS.find((item) =>
+        canAccessPage(freshEffectiveRole.permissions, item.id)
+      );
+      if (firstAllowed) {
+        setActivePage(firstAllowed.id);
+      }
+    }
+
+    return freshEffectiveRole;
+  }, [loadWorkspaceData]);
+
   // Keep React UI, user role, and RBAC permissions live-synced with local writes and Firestore onSnapshot pushes
   useEffect(() => {
     if (!user || !effectiveRole) return;
     void loadWorkspaceData(effectiveRole);
     const unsub = subscribeWorkspaceChanges((changedSections) => {
-      const currentUser = userRef.current;
-      const currentActual = actualRoleRef.current;
       const currentEffective = effectiveRoleRef.current;
-      if (!currentUser || !currentActual || !currentEffective) return;
+      if (!userRef.current || !actualRoleRef.current || !currentEffective) return;
 
       const shouldCheckIdentity =
         !changedSections ||
@@ -632,104 +779,9 @@ export default function App() {
       let freshEffectiveRole = currentEffective;
 
       if (shouldCheckIdentity) {
-        const dbState = getWorkspaceDb();
-        const emailLower = currentUser.email.toLowerCase();
-        const matchedUser = dbState.users.find(
-          (u) => u.id === currentUser.id || u.email.toLowerCase() === emailLower
-        );
-
-        // Immediately terminate active session if account is locked or disabled
-        if (matchedUser && (matchedUser.status === 'Locked' || matchedUser.status === 'Disabled')) {
-          stopWorkspaceRealtimeSync();
-          setWorkspaceSession(null);
-          setAuthToken(null);
-          setPreviewRoleHeader(null);
-          setPreviewRoleId('');
-          setAuthError(`This account is ${matchedUser.status}. Contact your administrator.`);
-          setUser(null);
-          setActualRole(null);
-          setEffectiveRole(null);
-          void clearOfflineWorkspaceSnapshots();
-          void signOutFirebase();
-          return;
-        }
-
-        const freshUser: PublicSystemUser = matchedUser
-          ? {
-              ...currentUser,
-              ...toPublicUser(matchedUser),
-              fullName: matchedUser.fullName || currentUser.fullName,
-              avatarUrl: matchedUser.avatarUrl,
-            }
-          : currentUser;
-
-        const normalizedRoles: RolePreset[] = dbState.roles.map((r) => ({
-          ...r,
-          locked: r.id === 'role-super-admin',
-          permissions: normalizePermissionMatrix(r.permissions, r.id),
-        }));
-        const targetRoleId = matchedUser?.roleId || currentActual.id;
-        const freshActualRole =
-          normalizedRoles.find((r) => r.id === targetRoleId) || normalizedRoles[0] || currentActual;
-
-        let activePreviewId = previewRoleIdRef.current;
-        if (freshActualRole.id !== 'role-super-admin' && activePreviewId) {
-          activePreviewId = '';
-          setPreviewRoleId('');
-          setPreviewRoleHeader(null);
-        }
-
-        const previewRole =
-          freshActualRole.id === 'role-super-admin' && activePreviewId
-            ? normalizedRoles.find((r) => r.id === activePreviewId)
-            : undefined;
-        freshEffectiveRole = previewRole || freshActualRole;
-
-        const userChanged =
-          freshUser.roleId !== currentUser.roleId ||
-          freshUser.roleName !== currentUser.roleName ||
-          freshUser.fullName !== currentUser.fullName ||
-          freshUser.email !== currentUser.email ||
-          freshUser.phone !== currentUser.phone ||
-          freshUser.terminal !== currentUser.terminal ||
-          freshUser.region !== currentUser.region ||
-          freshUser.status !== currentUser.status ||
-          freshUser.avatarUrl !== currentUser.avatarUrl ||
-          freshUser.linkedDriverId !== currentUser.linkedDriverId;
-
-        const actualChanged =
-          freshActualRole.id !== currentActual.id ||
-          freshActualRole.name !== currentActual.name ||
-          JSON.stringify(freshActualRole.permissions) !== JSON.stringify(currentActual.permissions);
-
-        const effectiveChanged =
-          freshEffectiveRole.id !== currentEffective.id ||
-          freshEffectiveRole.name !== currentEffective.name ||
-          JSON.stringify(freshEffectiveRole.permissions) !==
-            JSON.stringify(currentEffective.permissions);
-
-        setWorkspaceSession({
-          user: freshUser,
-          actualRole: freshActualRole,
-          effectiveRole: freshEffectiveRole,
-        });
-
-        if (userChanged) setUser(freshUser);
-        if (actualChanged) setActualRole(freshActualRole);
-        if (effectiveChanged) {
-          setEffectiveRole(freshEffectiveRole);
-          void loadWorkspaceData(freshEffectiveRole);
-        }
-
-        // Immediately move the user off any page whose access was revoked
-        if (!canAccessPage(freshEffectiveRole.permissions, activePageRef.current)) {
-          const firstAllowed = ALL_NAV_ITEMS.find((item) =>
-            canAccessPage(freshEffectiveRole.permissions, item.id)
-          );
-          if (firstAllowed) {
-            setActivePage(firstAllowed.id);
-          }
-        }
+        const synced = syncIdentityFromDb();
+        if (!synced) return;
+        freshEffectiveRole = synced;
       }
 
       applyDbStateToReact(freshEffectiveRole);
@@ -741,7 +793,7 @@ export default function App() {
       }
     });
     return unsub;
-  }, [user?.id, applyDbStateToReact, loadWorkspaceData, scheduleAnalyticsRefresh]);
+  }, [user?.id, applyDbStateToReact, loadWorkspaceData, scheduleAnalyticsRefresh, syncIdentityFromDb]);
 
   const isDriverAccount =
     actualRole?.id === 'role-driver' || effectiveRole?.id === 'role-driver';
@@ -883,11 +935,12 @@ export default function App() {
 
   const handleWorkspaceMutation = useCallback(
     async (roleToUse: RolePreset) => {
-      applyDbStateToReact(roleToUse);
-      scheduleAnalyticsRefresh(roleToUse);
+      const syncedRole = syncIdentityFromDb() || roleToUse;
+      applyDbStateToReact(syncedRole);
+      scheduleAnalyticsRefresh(syncedRole);
       await refreshPendingQueue();
     },
-    [applyDbStateToReact, scheduleAnalyticsRefresh, refreshPendingQueue]
+    [syncIdentityFromDb, applyDbStateToReact, scheduleAnalyticsRefresh, refreshPendingQueue]
   );
 
   const handleSelectPage = useCallback(
@@ -1206,7 +1259,17 @@ export default function App() {
               onChangeThemeMode={setThemeMode}
               onChangeSystemColor={setSystemColor}
               onSettingsUpdated={(nextSettings) => setSettings(nextSettings)}
-              onUserUpdated={(nextUser) => setUser(nextUser)}
+              onUserUpdated={(nextUser) => {
+                userRef.current = nextUser;
+                setUser(nextUser);
+                if (actualRoleRef.current && effectiveRoleRef.current) {
+                  setWorkspaceSession({
+                    user: nextUser,
+                    actualRole: actualRoleRef.current,
+                    effectiveRole: effectiveRoleRef.current,
+                  });
+                }
+              }}
               onDataChanged={() => void handleWorkspaceMutation(effectiveRole)}
               searchQuery={pageSearch.settings ?? ''}
               onSearchChange={(q) => setSearchForPage('settings', q)}
