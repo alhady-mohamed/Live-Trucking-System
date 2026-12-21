@@ -95,11 +95,26 @@ export interface SomaliHub {
   id: string;
   name: string;
   region: string;
+  regionId?: string;
   lat: number;
   lng: number;
   code: string;
   type: 'port' | 'hub' | 'border';
   active?: boolean;
+  notes?: string;
+  updatedAt?: string;
+}
+
+export interface OperatingRegion {
+  id: string;
+  name: string;
+  code: string;
+  lat: number;
+  lng: number;
+  active: boolean;
+  notes?: string;
+  createdAt?: string;
+  updatedAt?: string;
 }
 
 export type VehicleType =
@@ -215,6 +230,7 @@ export interface VehicleApplication {
   note: string;
   status: ApplicationStatus;
   submittedBy: string;
+  submittedByUserId?: string;
   createdAt: string;
 }
 
@@ -375,6 +391,7 @@ export interface HistoryActionEntry {
 
 export interface SystemSettings {
   companyName: string;
+  tagline?: string;
   hotlinePhone: string;
   supportEmail: string;
   headquartersCity: string;

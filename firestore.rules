@@ -26,7 +26,8 @@ service cloud.firestore {
 
     function isBootstrapAdmin() {
       return isVerified() &&
-        request.auth.token.email == 'meta.mainacount@gmail.com';
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'meta.mainacount@gmail.com';
     }
 
     function isAdmin() {
@@ -386,7 +387,8 @@ service cloud.firestore {
         data.keys().hasOnly([
           'orgId', 'companyName', 'headquartersCity', 'defaultLocale',
           'currency', 'requireAdminApprovalForLoads', 'onlyIdleVehiclesCanApply',
-          'autoDispatchShipmentOnAccept', 'updatedBy', 'updatedAt'
+          'autoDispatchShipmentOnAccept', 'hotlinePhone', 'supportEmail',
+          'autoDailyBackups', 'tagline', 'updatedBy', 'updatedAt'
         ]) &&
         isValidId(data.orgId) &&
         isValidString(data.companyName, 2, 100) &&
@@ -396,6 +398,24 @@ service cloud.firestore {
         data.requireAdminApprovalForLoads is bool &&
         data.onlyIdleVehiclesCanApply is bool &&
         data.autoDispatchShipmentOnAccept is bool &&
+        (!('hotlinePhone' in data) || isValidString(data.hotlinePhone, 0, 40)) &&
+        (!('supportEmail' in data) || isValidString(data.supportEmail, 0, 160)) &&
+        (!('autoDailyBackups' in data) || data.autoDailyBackups is bool) &&
+        (!('tagline' in data) || isValidString(data.tagline, 0, 120)) &&
+        isValidId(data.updatedBy) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOrganizationBranding(data) {
+      return data.keys().hasAll(['id', 'orgId', 'slot', 'dataUrl', 'updatedBy', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'orgId', 'slot', 'dataUrl', 'updatedBy', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidId(data.orgId) &&
+        data.slot in ['header', 'footer'] &&
+        data.dataUrl is string &&
+        data.dataUrl.size() >= 0 &&
+        data.dataUrl.size() <= 880000 &&
+        (data.dataUrl.size() == 0 || data.dataUrl.matches('^data:image/(png|jpeg|jpg|webp|svg[+]xml);base64,[A-Za-z0-9+/=\\r\\n ]+$')) &&
         isValidId(data.updatedBy) &&
         data.updatedAt is timestamp;
     }
@@ -455,6 +475,37 @@ service cloud.firestore {
         (!('speedKmh' in data) || (data.speedKmh is number && data.speedKmh >= 0 && data.speedKmh <= 300)) &&
         (!('heading' in data) || (data.heading is number && data.heading >= 0 && data.heading <= 360)) &&
         (!('accuracyM' in data) || (data.accuracyM is number && data.accuracyM >= 0 && data.accuracyM <= 100000)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRegion(data) {
+      return data.keys().hasAll(['id', 'name', 'code', 'lat', 'lng', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'code', 'lat', 'lng', 'active', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidString(data.name, 2, 80) &&
+        isValidString(data.code, 2, 8) &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.active is bool &&
+        (!('notes' in data) || isValidString(data.notes, 0, 300)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCity(data) {
+      return data.keys().hasAll(['id', 'name', 'region', 'code', 'type', 'lat', 'lng', 'active', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['id', 'name', 'region', 'regionId', 'code', 'type', 'lat', 'lng', 'active', 'notes', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidString(data.name, 2, 80) &&
+        isValidString(data.region, 2, 80) &&
+        (!('regionId' in data) || isValidId(data.regionId)) &&
+        isValidString(data.code, 2, 8) &&
+        data.type in ['hub', 'port', 'border'] &&
+        data.lat is number && data.lat >= -90 && data.lat <= 90 &&
+        data.lng is number && data.lng >= -180 && data.lng <= 180 &&
+        data.active is bool &&
+        (!('notes' in data) || isValidString(data.notes, 0, 300)) &&
+        data.createdAt is timestamp &&
         data.updatedAt is timestamp;
     }
 
@@ -968,23 +1019,53 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(orgId) && (orgId == 'default' || isAdmin());
       allow list: if isAdmin();
 
-      allow create: if isVerified() &&
+      allow create: if isSignedIn() &&
+        isAdmin() &&
         isValidId(orgId) &&
         isValidOrganizationConfig(incoming()) &&
         incoming().orgId == orgId &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time &&
-        isAdmin();
+        incoming().updatedAt == request.time;
 
-      allow update: if isVerified() &&
+      allow update: if isSignedIn() &&
+        isAdmin() &&
         isValidId(orgId) &&
         isValidOrganizationConfig(incoming()) &&
-        incoming().orgId == existing().orgId &&
+        incoming().orgId == orgId &&
+        (!('orgId' in existing()) || existing().orgId == orgId) &&
         incoming().updatedBy == request.auth.uid &&
-        incoming().updatedAt == request.time &&
-        isAdmin();
+        incoming().updatedAt == request.time;
 
       allow delete: if false;
+    }
+
+    // =========================================================================
+    // PAGE 9 (SETTINGS — DOCUMENT LETTERHEAD BRANDING): /organizationBranding/{assetId}
+    // =========================================================================
+    match /organizationBranding/{assetId} {
+      allow get: if isSignedIn() && isValidId(assetId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(assetId) &&
+        isValidOrganizationBranding(incoming()) &&
+        incoming().id == assetId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(assetId) &&
+        isValidOrganizationBranding(incoming()) &&
+        incoming().id == assetId &&
+        (!('id' in existing()) || existing().id == assetId) &&
+        (!('orgId' in existing()) || incoming().orgId == existing().orgId) &&
+        (!('slot' in existing()) || incoming().slot == existing().slot) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(assetId);
     }
 
     // =========================================================================
@@ -1058,6 +1139,58 @@ service cloud.firestore {
         incoming().updatedAt == request.time;
 
       allow delete: if isSignedIn() && isValidId(driverId) && (isOwner(driverId) || isAdmin());
+    }
+
+    // =========================================================================
+    // PAGE 9 (SETTINGS — OPERATING REGIONS): /regions/{regionId}
+    // =========================================================================
+    match /regions/{regionId} {
+      allow get: if isSignedIn() && isValidId(regionId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(regionId) &&
+        isValidRegion(incoming()) &&
+        incoming().id == regionId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(regionId) &&
+        isValidRegion(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(regionId);
+    }
+
+    // =========================================================================
+    // PAGE 9 (SETTINGS — OPERATING CITIES / HUBS): /cities/{cityId}
+    // =========================================================================
+    match /cities/{cityId} {
+      allow get: if isSignedIn() && isValidId(cityId);
+      allow list: if isSignedIn();
+
+      allow create: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(cityId) &&
+        isValidCity(incoming()) &&
+        incoming().id == cityId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn() &&
+        isAdmin() &&
+        isValidId(cityId) &&
+        isValidCity(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+
+      allow delete: if isSignedIn() && isAdmin() && isValidId(cityId);
     }
   }
 }

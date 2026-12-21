@@ -986,6 +986,10 @@ export default function App() {
             <FleetVehiclesPortal
               loadRequests={loadRequests}
               vehicles={vehicles}
+              shipments={shipments}
+              user={user ?? undefined}
+              effectiveRoleId={effectiveRole.id}
+              actualRoleId={actualRole?.id}
               settings={settings}
               permissions={effectiveRole.permissions}
               currency={settings.currency}

@@ -982,6 +982,21 @@
         "autoDispatchShipmentOnAccept": {
           "type": "boolean"
         },
+        "hotlinePhone": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "supportEmail": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "autoDailyBackups": {
+          "type": "boolean"
+        },
+        "tagline": {
+          "type": "string",
+          "maxLength": 120
+        },
         "updatedBy": {
           "type": "string",
           "minLength": 1,
@@ -1005,6 +1020,44 @@
         "updatedBy",
         "updatedAt"
       ]
+    },
+    "OrganizationBranding": {
+      "title": "OrganizationBranding",
+      "description": "Cloud-synced institution PDF header/footer letterhead image stored separately from OrganizationConfig to keep documents compact.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "orgId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slot": {
+          "type": "string",
+          "enum": ["header", "footer"]
+        },
+        "dataUrl": {
+          "type": "string",
+          "maxLength": 880000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "orgId", "slot", "dataUrl", "updatedBy", "updatedAt"]
     },
     "BackupSnapshotRecord": {
       "title": "BackupSnapshotRecord",
@@ -1125,6 +1178,111 @@
         }
       },
       "required": ["id", "ownerId", "section", "createdAt", "updatedAt"]
+    },
+    "OperatingRegion": {
+      "title": "OperatingRegion",
+      "description": "Cloud-synced Horn of Africa operating region (Gobol) configured in Settings.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "code", "lat", "lng", "active", "createdAt", "updatedAt"]
+    },
+    "OperatingCity": {
+      "title": "OperatingCity",
+      "description": "Cloud-synced operating shipping city, seaport, or border crossing linked to a region.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "region": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 80
+        },
+        "regionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 8
+        },
+        "type": {
+          "type": "string",
+          "enum": ["hub", "port", "border"]
+        },
+        "lat": {
+          "type": "number"
+        },
+        "lng": {
+          "type": "number"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["id", "name", "region", "code", "type", "lat", "lng", "active", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1192,6 +1350,10 @@
       "schema": { "$ref": "#/entities/OrganizationConfig" },
       "description": "Settings company profile and dispatch workflow configuration."
     },
+    "/organizationBranding/{assetId}": {
+      "schema": { "$ref": "#/entities/OrganizationBranding" },
+      "description": "Settings document export letterhead header and footer assets."
+    },
     "/backups/{backupId}": {
       "schema": { "$ref": "#/entities/BackupSnapshotRecord" },
       "description": "Settings disaster recovery backup snapshot metadata."
@@ -1199,6 +1361,14 @@
     "/workspaceBuckets/{bucketId}": {
       "schema": { "$ref": "#/entities/WorkspaceBucket" },
       "description": "Admin-only synchronized workspace sections (users, settings, branding, and operational collections)."
+    },
+    "/regions/{regionId}": {
+      "schema": { "$ref": "#/entities/OperatingRegion" },
+      "description": "Operating regions (Gobollada) readable by authenticated users and managed by admins."
+    },
+    "/cities/{cityId}": {
+      "schema": { "$ref": "#/entities/OperatingCity" },
+      "description": "Operating shipping cities, seaports, and border crossings linked to regions."
     }
   }
 }

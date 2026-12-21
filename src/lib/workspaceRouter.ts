@@ -41,6 +41,12 @@ import {
 } from './firestoreWorkspace.ts';
 import { createEmptyMatrix, hasPermission } from './rbac.ts';
 import {
+  getUserApplicationForLoad,
+  hasVehicleAppliedToLoad,
+  isVehicleBusyOnTrip,
+  resolveDriverLoadBoardAccess,
+} from './fleetAccess.ts';
+import {
   calculateBearing,
   getHubByName,
   haversineDistanceKm,
@@ -716,7 +722,31 @@ export async function handleLocalApiRequest<T>(
 
   // ---------------- LOAD REQUESTS ----------------
   if (method === 'GET' && cleanPath === '/api/load-requests') {
-    requireSession();
+    const session = requireSession();
+    const access = resolveDriverLoadBoardAccess({
+      user: session.user,
+      vehicles: dbState.vehicles,
+      shipments: dbState.shipments,
+      effectiveRoleId: session.effectiveRole.id,
+      actualRoleId: session.actualRole.id,
+    });
+    if (access.isDriverScoped && !access.canSeeNewOpenLoads) {
+      const ownIds = new Set(access.ownVehicles.map((v) => v.id));
+      // Hide new open (Published) loads while the driver's vehicle is busy or unassigned.
+      // Keep only Assigned loads tied to this driver's own vehicle or loads they already submitted on.
+      const filtered = dbState.loadRequests.filter((lr) => {
+        if (lr.status === 'Published') return false;
+        if (lr.status === 'Assigned') {
+          return lr.applications.some(
+            (a) =>
+              a.status === 'Accepted' &&
+              (ownIds.has(a.vehicleId) || a.submittedByUserId === session.user.id)
+          );
+        }
+        return false;
+      });
+      return { loadRequests: filtered } as T;
+    }
     return { loadRequests: dbState.loadRequests } as T;
   }
 
@@ -789,9 +819,56 @@ export async function handleLocalApiRequest<T>(
     const session = requirePerm('fleet', 'load_board', 'write');
     const lr = dbState.loadRequests.find((r) => r.id === decodeURIComponent(lrApplyMatch[1]));
     if (!lr) throw makeHttpError('Load request not found.', 404);
+    if (lr.status !== 'Published') {
+      throw makeHttpError('This load request is no longer open for bidding.', 400);
+    }
+
+    const access = resolveDriverLoadBoardAccess({
+      user: session.user,
+      vehicles: dbState.vehicles,
+      shipments: dbState.shipments,
+      effectiveRoleId: session.effectiveRole.id,
+      actualRoleId: session.actualRole.id,
+    });
+    const ownIds = new Set(access.ownVehicles.map((v) => v.id));
+
+    // Rule 3: Busy or unassigned drivers cannot apply to new loads
+    if (access.isDriverScoped && !access.canSeeNewOpenLoads) {
+      throw makeHttpError(
+        'Your vehicle is not currently available for new loads. Complete your active trip first.',
+        403
+      );
+    }
+
     const veh = dbState.vehicles.find((v) => v.id === str(body.vehicleId));
     if (!veh) throw makeHttpError('Selected vehicle not found.', 404);
-    if (dbState.settings.onlyIdleVehiclesCanApply && veh.availability !== 'Available') {
+
+    // Rule 2: Only Operations Directors and Admins can apply with any vehicle
+    if (!access.canBidAnyVehicle && !ownIds.has(veh.id)) {
+      throw makeHttpError('You can only apply using your own assigned vehicle.', 403);
+    }
+
+    // Rule 1: One application per load only (per vehicle for everyone, and strictly once per non-admin user)
+    if (hasVehicleAppliedToLoad(veh.id, lr)) {
+      throw makeHttpError(
+        `Vehicle ${veh.plateNumber} has already submitted an application for ${lr.requestCode}.`,
+        409
+      );
+    }
+    if (!access.canBidAnyVehicle) {
+      const priorApp = getUserApplicationForLoad(session.user, lr, ownIds);
+      if (priorApp) {
+        throw makeHttpError(
+          `You have already submitted an application for ${lr.requestCode}. Only one request per load is allowed.`,
+          409
+        );
+      }
+    }
+
+    if (
+      (dbState.settings.onlyIdleVehiclesCanApply || access.isDriverScoped) &&
+      isVehicleBusyOnTrip(veh, dbState.shipments)
+    ) {
       throw makeHttpError(`Vehicle ${veh.plateNumber} is currently ${veh.availability}.`, 400);
     }
     const app: VehicleApplication = {
@@ -808,6 +885,7 @@ export async function handleLocalApiRequest<T>(
       note: str(body.note),
       status: 'Pending',
       submittedBy: session.user.fullName,
+      submittedByUserId: session.user.id,
       createdAt: nowIso,
     };
     lr.applications.push(app);

@@ -20,12 +20,20 @@ import type {
   CurrencyCode,
   FleetVehicle,
   LoadRequest,
+  PublicSystemUser,
   RolePermissionMatrix,
+  Shipment,
   SystemSettings,
   VehicleAvailability,
   VehicleType,
 } from '../types/logistics.ts';
 import { apiRequest } from '../lib/api.ts';
+import {
+  getUserApplicationForLoad,
+  hasVehicleAppliedToLoad,
+  isVehicleBusyOnTrip,
+  resolveDriverLoadBoardAccess,
+} from '../lib/fleetAccess.ts';
 import { hasPermission } from '../lib/rbac.ts';
 import {
   formatMoney,
@@ -42,6 +50,10 @@ import { useTranslation } from '../context/LocaleContext.tsx';
 interface FleetVehiclesPortalProps {
   loadRequests: LoadRequest[];
   vehicles: FleetVehicle[];
+  shipments?: Shipment[];
+  user?: PublicSystemUser;
+  effectiveRoleId?: string;
+  actualRoleId?: string;
   settings: SystemSettings;
   permissions: RolePermissionMatrix;
   currency: CurrencyCode;
@@ -60,6 +72,10 @@ const AVAIL_COLOR: Record<VehicleAvailability, string> = {
 export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
   loadRequests,
   vehicles,
+  shipments = [],
+  user,
+  effectiveRoleId,
+  actualRoleId,
   settings,
   permissions,
   currency,
@@ -123,10 +139,41 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
     [settings.operatingHubs]
   );
 
-  const publishedLoads = useMemo(
-    () => loadRequests.filter((r) => r.status === 'Published' || r.status === 'Assigned'),
-    [loadRequests]
+  const driverAccess = useMemo(
+    () =>
+      resolveDriverLoadBoardAccess({
+        user,
+        vehicles,
+        shipments,
+        effectiveRoleId,
+        actualRoleId,
+      }),
+    [user, vehicles, shipments, effectiveRoleId, actualRoleId]
   );
+
+  const ownVehicleIds = useMemo(
+    () => new Set(driverAccess.ownVehicles.map((v) => v.id)),
+    [driverAccess.ownVehicles]
+  );
+
+  const publishedLoads = useMemo(() => {
+    const base = loadRequests.filter((r) => r.status === 'Published' || r.status === 'Assigned');
+    if (driverAccess.isDriverScoped && !driverAccess.canSeeNewOpenLoads) {
+      // Rule 3: Drivers whose vehicle is On-Trip / Maintenance / unassigned do NOT see new open loads.
+      // Only show Assigned loads tied to their own vehicle so they can still view their active trip.
+      return base.filter(
+        (lr) =>
+          lr.status === 'Assigned' &&
+          lr.applications.some(
+            (a) =>
+              a.status === 'Accepted' &&
+              (ownVehicleIds.has(a.vehicleId) ||
+                (user?.id && a.submittedByUserId === user.id))
+          )
+      );
+    }
+    return base;
+  }, [loadRequests, driverAccess.isDriverScoped, driverAccess.canSeeNewOpenLoads, ownVehicleIds, user?.id]);
 
   const liveViewingLoad = useMemo(
     () => (viewingLoad ? loadRequests.find((r) => r.id === viewingLoad.id) ?? viewingLoad : null),
@@ -153,17 +200,35 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
     });
   }, [publishedLoads, boardFilter, boardQuery]);
 
-  const eligibleVehicles = useMemo(
-    () =>
-      settings.onlyIdleVehiclesCanApply
-        ? vehicles.filter((v) => v.availability === 'Available')
-        : vehicles.filter((v) => v.availability !== 'Maintenance'),
-    [vehicles, settings.onlyIdleVehiclesCanApply]
-  );
+  // Rule 2: Only Operations Directors & Admins can select any eligible vehicle.
+  // Drivers (and all other non-privileged roles) strictly see ONLY their own assigned available vehicle(s).
+  const eligibleVehicles = useMemo(() => {
+    if (driverAccess.canBidAnyVehicle) {
+      return settings.onlyIdleVehiclesCanApply
+        ? vehicles.filter((v) => !isVehicleBusyOnTrip(v, shipments))
+        : vehicles.filter((v) => v.availability !== 'Maintenance');
+    }
+    return driverAccess.availableOwnVehicles;
+  }, [
+    driverAccess.canBidAnyVehicle,
+    driverAccess.availableOwnVehicles,
+    vehicles,
+    shipments,
+    settings.onlyIdleVehiclesCanApply,
+  ]);
+
+  const getEligibleVehiclesForLoad = (lr: LoadRequest) =>
+    eligibleVehicles.filter((v) => !hasVehicleAppliedToLoad(v.id, lr));
+
+  const getExistingUserApplication = (lr: LoadRequest) =>
+    !driverAccess.canBidAnyVehicle
+      ? getUserApplicationForLoad(user, lr, ownVehicleIds)
+      : undefined;
 
   const filteredVehicles = useMemo(() => {
+    const source = driverAccess.isDriverScoped ? driverAccess.ownVehicles : vehicles;
     const q = vehicleQuery.trim().toLowerCase();
-    return vehicles.filter((v) => {
+    return source.filter((v) => {
       if (availFilter !== 'All' && v.availability !== availFilter) return false;
       if (!q) return true;
       return (
@@ -174,15 +239,23 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
         v.vehicleType.toLowerCase().includes(q)
       );
     });
-  }, [vehicles, availFilter, vehicleQuery]);
+  }, [driverAccess.isDriverScoped, driverAccess.ownVehicles, vehicles, availFilter, vehicleQuery]);
 
-  const getBidForm = (lr: LoadRequest) =>
-    bidForms[lr.id] ?? {
-      vehicleId: eligibleVehicles[0]?.id || '',
-      proposedRateUsd: String(lr.offeredRateUsd),
-      estimatedHours: '10',
-      note: '',
+  const getBidForm = (lr: LoadRequest) => {
+    const choices = getEligibleVehiclesForLoad(lr);
+    const saved = bidForms[lr.id];
+    const defaultVehicleId = choices[0]?.id || '';
+    const validVehicleId =
+      saved && choices.some((v) => v.id === saved.vehicleId)
+        ? saved.vehicleId
+        : defaultVehicleId;
+    return {
+      vehicleId: validVehicleId,
+      proposedRateUsd: saved?.proposedRateUsd ?? String(lr.offeredRateUsd),
+      estimatedHours: saved?.estimatedHours ?? '10',
+      note: saved?.note ?? '',
     };
+  };
 
   const updateBidForm = (
     lr: LoadRequest,
@@ -194,9 +267,23 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
 
   const handleApplyBid = async (e: React.FormEvent, lr: LoadRequest) => {
     e.preventDefault();
+    const existingApp = getExistingUserApplication(lr);
+    if (existingApp) {
+      setFeedback(
+        tr(
+          'You have already submitted an application for {0}. Only one request per load is allowed.',
+          lr.requestCode
+        )
+      );
+      return;
+    }
     const form = getBidForm(lr);
     if (!form.vehicleId) {
-      setFeedback(tr('No eligible idle vehicle available to apply.'));
+      setFeedback(
+        driverAccess.canBidAnyVehicle
+          ? tr('No eligible idle vehicle available to apply.')
+          : tr('Your assigned vehicle is not available to bid right now.')
+      );
       return;
     }
     setBusy(true);
@@ -574,12 +661,42 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
             />
           </PageToolbar>
 
+          {driverAccess.isDriverScoped && !driverAccess.canSeeNewOpenLoads && (
+            <div
+              role="status"
+              className="rounded-xl border border-amber-200 dark:border-amber-900/70 bg-amber-50/75 dark:bg-amber-950/30 px-4 py-3.5 text-xs text-amber-900 dark:text-amber-200 flex items-start gap-3"
+            >
+              <Truck className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-0.5">
+                <p className="font-semibold">
+                  {driverAccess.blockedReason === 'no_vehicle'
+                    ? tr('No vehicle linked to your driver account')
+                    : driverAccess.blockedReason === 'maintenance'
+                    ? tr('Your vehicle is currently in maintenance')
+                    : tr('Your vehicle is currently out on an active trip')}
+                </p>
+                <p className="text-amber-800/90 dark:text-amber-200/80 leading-relaxed">
+                  {driverAccess.blockedReason === 'no_vehicle'
+                    ? tr('New open loads are hidden until an Admin or Operations Director assigns your vehicle.')
+                    : tr(
+                        'New open loads are only visible when your vehicle ({0}) is Available. Once your current trip is completed, open loads will appear automatically.',
+                        driverAccess.ownVehicles.map((v) => v.plateNumber).join(', ')
+                      )}
+                </p>
+              </div>
+            </div>
+          )}
+
           {filteredBoardLoads.length === 0 ? (
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500">
-              {tr('No matching loads on the carrier board.')}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+              {driverAccess.isDriverScoped && !driverAccess.canSeeNewOpenLoads
+                ? tr('No active assigned loads right now. Open loads are hidden while your vehicle is unavailable.')
+                : tr('No matching loads on the carrier board.')}
             </div>
           ) : (
             filteredBoardLoads.map((lr) => {
+              const existingApp = getExistingUserApplication(lr);
+              const loadVehicleChoices = getEligibleVehiclesForLoad(lr);
               return (
                 <div
                   key={lr.id}
@@ -727,23 +844,56 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                   {/* Apply with Idle Vehicle Trigger */}
                   {lr.status === 'Published' && canApply && (
                     <div className="border-t border-slate-200 dark:border-slate-800 pt-3.5 flex flex-wrap items-center justify-between gap-2.5">
-                      <p className="text-xs text-slate-500 dark:text-slate-400">
-                        {eligibleVehicles.length > 0
-                          ? tr('{0} idle vehicle(s) eligible to bid on this corridor.', eligibleVehicles.length)
-                          : tr('No idle vehicles currently available for bidding.')}
-                      </p>
-                      <button
-                        type="button"
-                        disabled={busy || eligibleVehicles.length === 0}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setBiddingLoad(lr);
-                        }}
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F4C81] text-[#0F4C81] dark:text-sky-400 dark:border-sky-500 px-3.5 py-1.5 text-xs font-semibold hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/20 disabled:opacity-50 cursor-pointer"
-                      >
-                        <Truck className="h-3.5 w-3.5" />
-                        <span>{tr('Submit Vehicle Bid')}</span>
-                      </button>
+                      {existingApp ? (
+                        <>
+                          <p className="text-xs text-emerald-700 dark:text-emerald-400 flex items-center gap-1.5 font-medium">
+                            <Check className="h-3.5 w-3.5 shrink-0" />
+                            <span>
+                              {tr(
+                                'Application already submitted ({0} · {1}). Only one request per load is allowed.',
+                                existingApp.vehiclePlate,
+                                formatMoney(existingApp.proposedRateUsd, currency)
+                              )}
+                            </span>
+                          </p>
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                            {tVal(existingApp.status)}
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <p className="text-xs text-slate-500 dark:text-slate-400">
+                            {loadVehicleChoices.length > 0
+                              ? driverAccess.canBidAnyVehicle
+                                ? tr(
+                                    '{0} idle vehicle(s) eligible to bid on this corridor.',
+                                    loadVehicleChoices.length
+                                  )
+                                : tr(
+                                    'Your vehicle ({0}) is ready to apply on this load.',
+                                    loadVehicleChoices[0].plateNumber
+                                  )
+                              : eligibleVehicles.length > 0
+                              ? tr('All eligible vehicles have already applied for this load.')
+                              : driverAccess.canBidAnyVehicle
+                              ? tr('No idle vehicles currently available for bidding.')
+                              : tr('Your assigned vehicle is not currently available to bid.')}
+                          </p>
+                          <button
+                            type="button"
+                            disabled={busy || loadVehicleChoices.length === 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setBiddingLoad(lr);
+                            }}
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-[#0F4C81] text-[#0F4C81] dark:text-sky-400 dark:border-sky-500 px-3.5 py-1.5 text-xs font-semibold hover:bg-[#EFF6FC] dark:hover:bg-[#0F4C81]/20 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            <Truck className="h-3.5 w-3.5" />
+                            <span>{tr('Submit Vehicle Bid')}</span>
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -893,27 +1043,63 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
       >
         {biddingLoad && (() => {
           const bidForm = getBidForm(biddingLoad);
+          const choices = getEligibleVehiclesForLoad(biddingLoad);
+          const existingApp = getExistingUserApplication(biddingLoad);
+          const lockedSingleOwnVehicle = !driverAccess.canBidAnyVehicle && choices.length === 1;
           return (
             <form onSubmit={(e) => void handleApplyBid(e, biddingLoad)} className="space-y-4">
+              {existingApp && (
+                <div className="rounded-lg border border-amber-200 dark:border-amber-900/70 bg-amber-50/75 dark:bg-amber-950/30 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                  {tr(
+                    'You have already applied to this load with {0}. Only one application per load is allowed.',
+                    existingApp.vehiclePlate
+                  )}
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
-                  {tr('Select Idle Vehicle ({0} Available)', eligibleVehicles.length)}
+                  {driverAccess.canBidAnyVehicle
+                    ? tr('Select Idle Vehicle ({0} Available)', choices.length)
+                    : tr('Your Assigned Vehicle')}
                 </label>
-                <select
-                  value={bidForm.vehicleId}
-                  onChange={(e) => updateBidForm(biddingLoad, { vehicleId: e.target.value })}
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm"
-                >
-                  {eligibleVehicles.length === 0 ? (
-                    <option value="">{tr('No Available Vehicles')}</option>
-                  ) : (
-                    eligibleVehicles.map((v) => (
-                      <option key={v.id} value={v.id}>
-                        {v.plateNumber} · {tVal(v.vehicleType)} ({v.currentHub})
+                {lockedSingleOwnVehicle ? (
+                  <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2.5 flex items-center justify-between gap-2 text-sm">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <Truck className="h-4 w-4 text-[#0F4C81] dark:text-sky-400 shrink-0" />
+                      <span dir="ltr" className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        {choices[0].plateNumber}
+                      </span>
+                      <span className="text-slate-400">·</span>
+                      <span className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                        {tVal(choices[0].vehicleType)} ({choices[0].currentHub})
+                      </span>
+                    </div>
+                    <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400 shrink-0">
+                      {tVal(choices[0].availability)}
+                    </span>
+                  </div>
+                ) : (
+                  <select
+                    value={bidForm.vehicleId}
+                    disabled={Boolean(existingApp) || choices.length === 0}
+                    onChange={(e) => updateBidForm(biddingLoad, { vehicleId: e.target.value })}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 py-2 text-sm disabled:opacity-60"
+                  >
+                    {choices.length === 0 ? (
+                      <option value="">
+                        {driverAccess.canBidAnyVehicle
+                          ? tr('No Available Vehicles')
+                          : tr('Your Vehicle Is Not Available')}
                       </option>
-                    ))
-                  )}
-                </select>
+                    ) : (
+                      choices.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.plateNumber} · {tVal(v.vehicleType)} ({v.currentHub})
+                        </option>
+                      ))
+                    )}
+                  </select>
+                )}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -967,10 +1153,14 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                 </button>
                 <button
                   type="submit"
-                  disabled={busy || eligibleVehicles.length === 0}
-                  className="rounded-lg bg-[#0F4C81] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 cursor-pointer"
+                  disabled={busy || Boolean(existingApp) || choices.length === 0}
+                  className="rounded-lg bg-[#0F4C81] px-5 py-2 text-xs font-semibold text-white hover:bg-[#0C3D68] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                 >
-                  {busy ? tr('Submitting...') : tr('Submit Carrier Bid')}
+                  {busy
+                    ? tr('Submitting...')
+                    : existingApp
+                    ? tr('Already Applied')
+                    : tr('Submit Carrier Bid')}
                 </button>
               </div>
             </form>
@@ -1378,20 +1568,34 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
               {/* 5. Footer Actions */}
               <div className="px-5 sm:px-6 py-3.5 bg-slate-50/60 dark:bg-slate-950/50 flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  {r.status === 'Published' && canApply && (
-                    <button
-                      type="button"
-                      disabled={busy || eligibleVehicles.length === 0}
-                      onClick={() => {
-                        setViewingLoad(null);
-                        setBiddingLoad(r);
-                      }}
-                      className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] hover:bg-[#0C3D68] px-3.5 text-xs font-semibold text-white disabled:opacity-50 transition-colors cursor-pointer"
-                    >
-                      <Truck className="h-3.5 w-3.5" />
-                      <span>{tr('Submit Vehicle Bid')}</span>
-                    </button>
-                  )}
+                  {r.status === 'Published' && canApply && (() => {
+                    const existingApp = getExistingUserApplication(r);
+                    const loadChoices = getEligibleVehiclesForLoad(r);
+                    if (existingApp) {
+                      return (
+                        <span className="h-9 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 dark:border-emerald-900 bg-emerald-50/70 dark:bg-emerald-950/30 px-3.5 text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                          <Check className="h-3.5 w-3.5" />
+                          <span>
+                            {tr('Already Applied ({0})', existingApp.vehiclePlate)}
+                          </span>
+                        </span>
+                      );
+                    }
+                    return (
+                      <button
+                        type="button"
+                        disabled={busy || loadChoices.length === 0}
+                        onClick={() => {
+                          setViewingLoad(null);
+                          setBiddingLoad(r);
+                        }}
+                        className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[#0F4C81] hover:bg-[#0C3D68] px-3.5 text-xs font-semibold text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors cursor-pointer"
+                      >
+                        <Truck className="h-3.5 w-3.5" />
+                        <span>{tr('Submit Vehicle Bid')}</span>
+                      </button>
+                    );
+                  })()}
                   {r.linkedShipmentId && (
                     <button
                       type="button"
