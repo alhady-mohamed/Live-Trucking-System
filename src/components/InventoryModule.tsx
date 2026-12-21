@@ -77,9 +77,25 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const canReadStock = hasPermission(permissions, 'inventory', 'stock', 'read');
+  const canReadLowStock = hasPermission(permissions, 'inventory', 'low_stock', 'read');
   const canWrite = hasPermission(permissions, 'inventory', 'stock', 'write');
-  const canUpdate = hasPermission(permissions, 'inventory', 'stock', 'update');
-  const canDelete = canUpdate;
+  const canUpdate =
+    hasPermission(permissions, 'inventory', 'stock', 'update') ||
+    (activeTab === 'low_stock' && hasPermission(permissions, 'inventory', 'low_stock', 'update'));
+  const canDelete = hasPermission(permissions, 'inventory', 'stock', 'update');
+  const canExportStock = hasPermission(permissions, 'inventory', 'stock', 'export');
+  const canExportLowStock = hasPermission(permissions, 'inventory', 'low_stock', 'export');
+  const canImportStock = hasPermission(permissions, 'inventory', 'stock', 'import');
+
+  useEffect(() => {
+    const allowed: Array<'all' | 'low_stock'> = [];
+    if (canReadStock) allowed.push('all');
+    if (canReadLowStock) allowed.push('low_stock');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadStock, canReadLowStock, activeTab]);
 
   const filtered = useMemo(() => {
     const q = skuQuery.trim().toLowerCase();
@@ -237,19 +253,27 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
         title={tr('Warehouse & Hub Inventory')}
         subtitle={tr('Track corridor warehouse stock levels, zone allocations, and reorder thresholds.')}
         tabs={[
-          {
-            id: 'all',
-            label: tr('All Warehouse Stock'),
-            icon: Boxes,
-            count: items.length,
-          },
-          {
-            id: 'low_stock',
-            label: tr('Low Stock Alerts'),
-            icon: AlertTriangle,
-            count: lowStockCount,
-            highlight: lowStockCount > 0 ? 'warning' : undefined,
-          },
+          ...(canReadStock
+            ? [
+                {
+                  id: 'all' as const,
+                  label: tr('All Warehouse Stock'),
+                  icon: Boxes,
+                  count: items.length,
+                },
+              ]
+            : []),
+          ...(canReadLowStock
+            ? [
+                {
+                  id: 'low_stock' as const,
+                  label: tr('Low Stock Alerts'),
+                  icon: AlertTriangle,
+                  count: lowStockCount,
+                  highlight: lowStockCount > 0 ? ('warning' as const) : undefined,
+                },
+              ]
+            : []),
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -267,35 +291,42 @@ export const InventoryModule: React.FC<InventoryModuleProps> = ({
         }
         toolbarActions={
           <ToolbarDataMenu
-            exportConfig={{
-              fileNameBase: 'sahan-xamuul-inventory',
-              pdfTitle: 'Warehouse & Hub Inventory Ledger',
-              pdfSubtitle: activeTab === 'low_stock' ? 'Low Stock Escalation List' : 'All Corridor Warehouse SKUs',
-              headers: [
-                'SKU',
-                'Item Name',
-                'Category',
-                'Hub City',
-                'Warehouse Zone',
-                'Unit',
-                'On Hand',
-                'Reserved',
-                'Reorder At',
-              ],
-              rows: filtered.map((i) => [
-                i.sku,
-                i.name,
-                i.category,
-                i.hubCity,
-                i.warehouseZone,
-                i.unit,
-                i.quantityOnHand,
-                i.reservedQty,
-                i.reorderThreshold,
-              ]),
-            }}
+            exportConfig={
+              (activeTab === 'low_stock' ? canExportLowStock : canExportStock)
+                ? {
+                    fileNameBase: 'sahan-xamuul-inventory',
+                    pdfTitle: 'Warehouse & Hub Inventory Ledger',
+                    pdfSubtitle:
+                      activeTab === 'low_stock'
+                        ? 'Low Stock Escalation List'
+                        : 'All Corridor Warehouse SKUs',
+                    headers: [
+                      'SKU',
+                      'Item Name',
+                      'Category',
+                      'Hub City',
+                      'Warehouse Zone',
+                      'Unit',
+                      'On Hand',
+                      'Reserved',
+                      'Reorder At',
+                    ],
+                    rows: filtered.map((i) => [
+                      i.sku,
+                      i.name,
+                      i.category,
+                      i.hubCity,
+                      i.warehouseZone,
+                      i.unit,
+                      i.quantityOnHand,
+                      i.reservedQty,
+                      i.reorderThreshold,
+                    ]),
+                  }
+                : undefined
+            }
             importConfig={
-              canWrite || hasPermission(permissions, 'inventory', 'stock', 'import')
+              canWrite || canImportStock
                 ? {
                     entityLabel: tr('Warehouse Inventory SKUs'),
                     templateFileName: 'sahan-inventory-skus-template.csv',

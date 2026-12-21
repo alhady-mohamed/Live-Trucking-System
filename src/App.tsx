@@ -67,7 +67,11 @@ import {
   type SystemColorId,
   type ThemeMode,
 } from './lib/appearance.ts';
-import { canAccessPage } from './lib/rbac.ts';
+import {
+  canAccessPage,
+  hasPermission,
+  normalizePermissionMatrix,
+} from './lib/rbac.ts';
 import { resolveOperatingHubs } from './lib/somaliaCorridors.ts';
 import { useOnlineStatus } from './hooks/usePWAInstall.ts';
 import { AnalyticsDashboard } from './components/AnalyticsDashboard.tsx';
@@ -239,8 +243,14 @@ export default function App() {
 
   const applyDbStateToReact = useCallback((roleToUse: RolePreset) => {
     const dbState = getWorkspaceDb();
-    const perms = roleToUse.permissions;
-    setRoles(dbState.roles);
+    const perms = normalizePermissionMatrix(roleToUse.permissions, roleToUse.id);
+    setRoles(
+      dbState.roles.map((r) => ({
+        ...r,
+        locked: r.id === 'role-super-admin',
+        permissions: normalizePermissionMatrix(r.permissions, r.id),
+      }))
+    );
     setSettings(dbState.settings);
     if (canAccessPage(perms, 'map')) {
       setShipments([...dbState.shipments]);
@@ -305,10 +315,15 @@ export default function App() {
         return;
       }
       setAuthError(null);
+      const normalizedRoles: RolePreset[] = dbState.roles.map((r) => ({
+        ...r,
+        locked: r.id === 'role-super-admin',
+        permissions: normalizePermissionMatrix(r.permissions, r.id),
+      }));
       const superRole =
-        dbState.roles.find((r) => r.id === 'role-super-admin') || dbState.roles[0];
+        normalizedRoles.find((r) => r.id === 'role-super-admin') || normalizedRoles[0];
       const matchedRole = matched
-        ? dbState.roles.find((r) => r.id === matched.roleId) || superRole
+        ? normalizedRoles.find((r) => r.id === matched.roleId) || superRole
         : superRole;
 
       const nowIso = new Date().toISOString();
@@ -594,9 +609,14 @@ export default function App() {
           }
         : currentUser;
 
+      const normalizedRoles: RolePreset[] = dbState.roles.map((r) => ({
+        ...r,
+        locked: r.id === 'role-super-admin',
+        permissions: normalizePermissionMatrix(r.permissions, r.id),
+      }));
       const targetRoleId = matchedUser?.roleId || currentActual.id;
       const freshActualRole =
-        dbState.roles.find((r) => r.id === targetRoleId) || dbState.roles[0] || currentActual;
+        normalizedRoles.find((r) => r.id === targetRoleId) || normalizedRoles[0] || currentActual;
 
       let activePreviewId = previewRoleIdRef.current;
       if (freshActualRole.id !== 'role-super-admin' && activePreviewId) {
@@ -607,7 +627,7 @@ export default function App() {
 
       const previewRole =
         freshActualRole.id === 'role-super-admin' && activePreviewId
-          ? dbState.roles.find((r) => r.id === activePreviewId)
+          ? normalizedRoles.find((r) => r.id === activePreviewId)
           : undefined;
       const freshEffectiveRole = previewRole || freshActualRole;
 
@@ -668,11 +688,12 @@ export default function App() {
 
   const isDriverAccount =
     actualRole?.id === 'role-driver' || effectiveRole?.id === 'role-driver';
-  const canSeeExactDriverLocations =
-    actualRole?.id === 'role-super-admin' ||
-    actualRole?.id === 'role-ops-director' ||
-    effectiveRole?.id === 'role-super-admin' ||
-    effectiveRole?.id === 'role-ops-director';
+  const canSeeExactDriverLocations = hasPermission(
+    effectiveRole?.permissions,
+    'map',
+    'active_drivers',
+    'read'
+  );
 
   // Sync saved duty flag whenever a driver signs in
   useEffect(() => {

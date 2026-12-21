@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowUpDown,
   BarChart3,
@@ -187,9 +187,29 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
   );
   const [sortDesc, setSortDesc] = useState(true);
 
+  const canReadKpis = hasPermission(permissions, 'analytics', 'kpis', 'read');
+  const canReadScorecard = hasPermission(permissions, 'analytics', 'scorecard', 'read');
+  const canReadLedger = hasPermission(permissions, 'analytics', 'ledger', 'read');
+  const canExportKpis = hasPermission(permissions, 'analytics', 'kpis', 'export');
+  const canExportScorecard = hasPermission(permissions, 'analytics', 'scorecard', 'export');
+  const canExportLedger = hasPermission(permissions, 'analytics', 'ledger', 'export');
+
+  useEffect(() => {
+    const allowed: Array<'overview' | 'scorecard' | 'ledger'> = [];
+    if (canReadKpis) allowed.push('overview');
+    if (canReadScorecard) allowed.push('scorecard');
+    if (canReadLedger) allowed.push('ledger');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadKpis, canReadScorecard, canReadLedger, activeTab]);
+
   const canExport =
-    hasPermission(permissions, 'analytics', 'ledger', 'export') ||
-    hasPermission(permissions, 'analytics', 'kpis', 'export');
+    activeTab === 'scorecard'
+      ? canExportScorecard
+      : activeTab === 'ledger'
+      ? canExportLedger
+      : canExportKpis;
 
   const ledgerRows = useMemo(() => {
     if (!analytics) return [];
@@ -454,19 +474,29 @@ export const AnalyticsDashboard: React.FC<AnalyticsDashboardProps> = ({
         title={tr('Corridor Analytics & Executive Reports')}
         subtitle={tr('Live freight revenue, corridor throughput, delivery performance, and carrier scorecards.')}
         tabs={[
-          { id: 'overview', label: tr('Executive Overview'), icon: BarChart3 },
-          {
-            id: 'scorecard',
-            label: tr('Carrier Scorecard'),
-            icon: Truck,
-            count: filteredScorecard.length,
-          },
-          {
-            id: 'ledger',
-            label: tr('Shipment Ledger'),
-            icon: FileSpreadsheet,
-            count: ledgerRows.length,
-          },
+          ...(canReadKpis
+            ? [{ id: 'overview' as const, label: tr('Executive Overview'), icon: BarChart3 }]
+            : []),
+          ...(canReadScorecard
+            ? [
+                {
+                  id: 'scorecard' as const,
+                  label: tr('Carrier Scorecard'),
+                  icon: Truck,
+                  count: filteredScorecard.length,
+                },
+              ]
+            : []),
+          ...(canReadLedger
+            ? [
+                {
+                  id: 'ledger' as const,
+                  label: tr('Shipment Ledger'),
+                  icon: FileSpreadsheet,
+                  count: ledgerRows.length,
+                },
+              ]
+            : []),
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}

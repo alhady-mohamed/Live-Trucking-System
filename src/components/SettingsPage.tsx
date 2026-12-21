@@ -143,7 +143,15 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onDataChanged,
 }) => {
   const { tr, tVal } = useTranslation();
+  const canReadGeneral = hasPermission(permissions, 'settings', 'general', 'read');
   const canEditGeneral = hasPermission(permissions, 'settings', 'general', 'update');
+  const canExportGeneral = hasPermission(permissions, 'settings', 'general', 'export');
+  const canReadRegions = hasPermission(permissions, 'settings', 'regions_cities', 'read');
+  const canWriteRegions = hasPermission(permissions, 'settings', 'regions_cities', 'write');
+  const canEditRegions = hasPermission(permissions, 'settings', 'regions_cities', 'update');
+  const canExportRegions = hasPermission(permissions, 'settings', 'regions_cities', 'export');
+  const canReadAppearance = hasPermission(permissions, 'settings', 'appearance', 'read');
+  const canEditAppearance = hasPermission(permissions, 'settings', 'appearance', 'update');
   const isCloudAdminRole =
     user?.roleId === 'role-super-admin' ||
     user?.roleId === 'role-ops-director' ||
@@ -151,10 +159,30 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const canBackupsRead = hasPermission(permissions, 'settings', 'backups', 'read');
   const canBackupsWrite = hasPermission(permissions, 'settings', 'backups', 'write');
   const canBackupsRestore = hasPermission(permissions, 'settings', 'backups', 'update');
+  const canBackupsExport = hasPermission(permissions, 'settings', 'backups', 'export');
 
   const [activeTab, setActiveTab] = useState<
     'company' | 'regions_cities' | 'appearance' | 'cloud_backups'
-  >('company');
+  >(
+    canReadGeneral
+      ? 'company'
+      : canReadRegions
+      ? 'regions_cities'
+      : canReadAppearance
+      ? 'appearance'
+      : 'cloud_backups'
+  );
+
+  useEffect(() => {
+    const allowed: Array<'company' | 'regions_cities' | 'appearance' | 'cloud_backups'> = [];
+    if (canReadGeneral) allowed.push('company');
+    if (canReadRegions) allowed.push('regions_cities');
+    if (canReadAppearance) allowed.push('appearance');
+    if (canBackupsRead) allowed.push('cloud_backups');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadGeneral, canReadRegions, canReadAppearance, canBackupsRead, activeTab]);
 
   const [localSearch, setLocalSearch] = useState('');
   const backupQuery = controlledSearch !== undefined ? controlledSearch : localSearch;
@@ -463,20 +491,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
         title={tr('Platform Settings')}
         subtitle={tr('Configure organization identity, document header & footer, appearance, corridor workflow rules, and backups.')}
         tabs={[
-          { id: 'company', label: tr('Company & Workflow'), icon: Building2 },
-          {
-            id: 'regions_cities',
-            label: tr('Regions & Cities'),
-            icon: MapPin,
-            count: operatingHubs.length,
-          },
-          { id: 'appearance', label: tr('Appearance'), icon: Palette },
-          {
-            id: 'cloud_backups',
-            label: tr('Backups'),
-            icon: DatabaseBackup,
-            count: canBackupsRead ? backups.length : undefined,
-          },
+          ...(canReadGeneral
+            ? [{ id: 'company' as const, label: tr('Company & Workflow'), icon: Building2 }]
+            : []),
+          ...(canReadRegions
+            ? [
+                {
+                  id: 'regions_cities' as const,
+                  label: tr('Regions & Cities'),
+                  icon: MapPin,
+                  count: operatingHubs.length,
+                },
+              ]
+            : []),
+          ...(canReadAppearance
+            ? [{ id: 'appearance' as const, label: tr('Appearance'), icon: Palette }]
+            : []),
+          ...(canBackupsRead
+            ? [
+                {
+                  id: 'cloud_backups' as const,
+                  label: tr('Backups'),
+                  icon: DatabaseBackup,
+                  count: backups.length,
+                },
+              ]
+            : []),
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -492,7 +532,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <span>{tr('Edit Company Settings')}</span>
               </button>
             )}
-            {activeTab === 'regions_cities' && canEditGeneral && (
+            {activeTab === 'regions_cities' && (canWriteRegions || canEditGeneral) && (
               <>
                 <button
                   type="button"
@@ -512,7 +552,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </button>
               </>
             )}
-            {activeTab === 'appearance' && (
+            {activeTab === 'appearance' && canEditAppearance && (
               <button
                 type="button"
                 onClick={handleResetAppearance}
@@ -539,38 +579,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           <ToolbarDataMenu
             exportConfig={
               activeTab === 'regions_cities'
-                ? {
-                    fileNameBase: 'sahan-xamuul-regions-cities',
-                    pdfTitle: 'Operating Regions & Shipping Cities',
-                    companyName: settings.companyName,
-                    headers: ['Code', 'City Name', 'Region (Gobol)', 'Type', 'Latitude', 'Longitude', 'Status'],
-                    rows: operatingHubs.map((h) => [
-                      h.code,
-                      h.name,
-                      h.region,
-                      h.type,
-                      h.lat,
-                      h.lng,
-                      h.active !== false ? 'Active' : 'Paused',
-                    ]),
-                  }
+                ? canExportRegions
+                  ? {
+                      fileNameBase: 'sahan-xamuul-regions-cities',
+                      pdfTitle: 'Operating Regions & Shipping Cities',
+                      companyName: settings.companyName,
+                      headers: ['Code', 'City Name', 'Region (Gobol)', 'Type', 'Latitude', 'Longitude', 'Status'],
+                      rows: operatingHubs.map((h) => [
+                        h.code,
+                        h.name,
+                        h.region,
+                        h.type,
+                        h.lat,
+                        h.lng,
+                        h.active !== false ? 'Active' : 'Paused',
+                      ]),
+                    }
+                  : undefined
                 : activeTab === 'cloud_backups'
+                ? canBackupsExport
+                  ? {
+                      fileNameBase: 'sahan-xamuul-backups',
+                      pdfTitle: 'Encrypted Database Backups Ledger',
+                      companyName: settings.companyName,
+                      headers: ['Backup ID', 'File Name', 'Trigger', 'Created By', 'Created At', 'Size (KB)', 'Encrypted'],
+                      rows: filteredBackups.map((b) => [
+                        b.id,
+                        b.fileName,
+                        b.trigger,
+                        b.createdBy,
+                        new Date(b.createdAt).toLocaleString(locale),
+                        Math.round(b.sizeBytes / 1024),
+                        b.encrypted ? 'Yes' : 'No',
+                      ]),
+                    }
+                  : undefined
+                : canExportGeneral
                 ? {
-                    fileNameBase: 'sahan-xamuul-backups',
-                    pdfTitle: 'Encrypted Database Backups Ledger',
-                    companyName: settings.companyName,
-                    headers: ['Backup ID', 'File Name', 'Trigger', 'Created By', 'Created At', 'Size (KB)', 'Encrypted'],
-                    rows: filteredBackups.map((b) => [
-                      b.id,
-                      b.fileName,
-                      b.trigger,
-                      b.createdBy,
-                      new Date(b.createdAt).toLocaleString(locale),
-                      Math.round(b.sizeBytes / 1024),
-                      b.encrypted ? 'Yes' : 'No',
-                    ]),
-                  }
-                : {
                     fileNameBase: 'sahan-xamuul-system-settings',
                     pdfTitle: 'Platform Company & Workflow Configuration',
                     companyName: settings.companyName,
@@ -588,10 +633,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       ['Operating Cities Count', operatingHubs.length],
                     ],
                   }
+                : undefined
             }
             importConfig={
               activeTab === 'regions_cities' &&
-              (canEditGeneral || hasPermission(permissions, 'settings', 'general', 'import'))
+              (canWriteRegions || canEditRegions || canEditGeneral || hasPermission(permissions, 'settings', 'general', 'import'))
                 ? {
                     entityLabel: tr('Operating Cities & Hubs'),
                     templateFileName: 'sahan-regions-cities-template.csv',
@@ -674,7 +720,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
           loading={regionsLoading || citiesLoading}
           syncError={geoSyncError}
           settings={settings}
-          canEdit={canEditGeneral}
+          canEdit={canWriteRegions || canEditRegions || canEditGeneral}
           canUseCloudAdminWrites={isCloudAdminRole}
           globalQuery={backupQuery}
           cityUsageCounts={cityUsageCounts}

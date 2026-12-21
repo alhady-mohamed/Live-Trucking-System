@@ -39,7 +39,11 @@ import {
   toPublicUser,
   type WorkspaceSection,
 } from './firestoreWorkspace.ts';
-import { createEmptyMatrix, hasPermission } from './rbac.ts';
+import {
+  createEmptyMatrix,
+  hasPermission,
+  normalizePermissionMatrix,
+} from './rbac.ts';
 import {
   getUserApplicationForLoad,
   hasVehicleAppliedToLoad,
@@ -106,14 +110,23 @@ function requireSession(): ActiveSession {
       }
     : activeSession.user;
   const targetRoleId = latestUserRecord?.roleId || activeSession.actualRole.id;
-  const actualRole =
+  const rawActualRole =
     dbState.roles.find((r) => r.id === targetRoleId) ||
     dbState.roles[0] ||
     activeSession.actualRole;
+  const actualRole: RolePreset = {
+    ...rawActualRole,
+    permissions: normalizePermissionMatrix(rawActualRole.permissions, rawActualRole.id),
+  };
   let effectiveRole = actualRole;
   if (actualRole.id === 'role-super-admin' && previewRoleId) {
     const preview = dbState.roles.find((r) => r.id === previewRoleId);
-    if (preview) effectiveRole = preview;
+    if (preview) {
+      effectiveRole = {
+        ...preview,
+        permissions: normalizePermissionMatrix(preview.permissions, preview.id),
+      };
+    }
   } else if (actualRole.id !== 'role-super-admin' && previewRoleId) {
     previewRoleId = null;
   }
@@ -133,6 +146,19 @@ function requirePerm(
 ): ActiveSession {
   const session = requireSession();
   if (!hasPermission(session.effectiveRole.permissions, page, sub, action)) {
+    throw makeHttpError('You do not have permission for this action.', 403);
+  }
+  return session;
+}
+
+function requireAnyPerm(
+  checks: Array<[keyof RolePermissionMatrix, string, 'read' | 'write' | 'update' | 'import' | 'export']>
+): ActiveSession {
+  const session = requireSession();
+  const allowed = checks.some(([page, sub, action]) =>
+    hasPermission(session.effectiveRole.permissions, page, sub, action)
+  );
+  if (!allowed) {
     throw makeHttpError('You do not have permission for this action.', 403);
   }
   return session;
@@ -1116,7 +1142,10 @@ export async function handleLocalApiRequest<T>(
 
   // ---------------- INVENTORY ----------------
   if (method === 'GET' && cleanPath === '/api/inventory') {
-    requirePerm('inventory', 'stock', 'read');
+    requireAnyPerm([
+      ['inventory', 'stock', 'read'],
+      ['inventory', 'low_stock', 'read'],
+    ]);
     return { inventory: dbState.inventory } as T;
   }
 
@@ -1153,7 +1182,10 @@ export async function handleLocalApiRequest<T>(
 
   const invIdMatch = cleanPath.match(/^\/api\/inventory\/([^/]+)$/);
   if (invIdMatch && method === 'PATCH') {
-    requirePerm('inventory', 'stock', 'update');
+    requireAnyPerm([
+      ['inventory', 'stock', 'update'],
+      ['inventory', 'low_stock', 'update'],
+    ]);
     const item = dbState.inventory.find((i) => i.id === decodeURIComponent(invIdMatch[1]));
     if (!item) throw makeHttpError('Inventory item not found.', 404);
     if (body.sku !== undefined) item.sku = str(body.sku, item.sku).toUpperCase();
@@ -1190,7 +1222,11 @@ export async function handleLocalApiRequest<T>(
 
   // ---------------- ANALYTICS ----------------
   if (method === 'GET' && cleanPath === '/api/analytics/summary') {
-    requirePerm('analytics', 'kpis', 'read');
+    requireAnyPerm([
+      ['analytics', 'kpis', 'read'],
+      ['analytics', 'scorecard', 'read'],
+      ['analytics', 'ledger', 'read'],
+    ]);
     return buildAnalyticsSummary(dbState) as T;
   }
 
@@ -1389,17 +1425,26 @@ export async function handleLocalApiRequest<T>(
 
   if (method === 'GET' && cleanPath === '/api/management/roles') {
     requirePerm('management', 'roles', 'read');
-    return { roles: dbState.roles } as T;
+    const normalized = dbState.roles.map((r) => ({
+      ...r,
+      locked: r.id === 'role-super-admin',
+      permissions: normalizePermissionMatrix(r.permissions, r.id),
+    }));
+    return { roles: normalized } as T;
   }
 
   if (method === 'POST' && cleanPath === '/api/management/roles') {
     const session = requirePerm('management', 'roles', 'write');
+    const roleId = newEntityId('role');
     const role: RolePreset = {
-      id: newEntityId('role'),
+      id: roleId,
       name: str(body.name, 'Custom Role'),
       description: str(body.description),
       locked: false,
-      permissions: (body.permissions as RolePermissionMatrix) || createEmptyMatrix(),
+      permissions: normalizePermissionMatrix(
+        (body.permissions as RolePermissionMatrix) || createEmptyMatrix(),
+        roleId
+      ),
       createdAt: nowIso,
       updatedAt: nowIso,
     };
@@ -1422,11 +1467,15 @@ export async function handleLocalApiRequest<T>(
     const session = requirePerm('management', 'roles', 'update');
     const role = dbState.roles.find((r) => r.id === decodeURIComponent(roleIdMatch[1]));
     if (!role) throw makeHttpError('Role not found.', 404);
+    if (role.id === 'role-super-admin') {
+      throw makeHttpError('Super Admin permissions are permanently locked for safety.', 400);
+    }
     if (body.name !== undefined) role.name = str(body.name, role.name);
     if (body.description !== undefined) role.description = str(body.description, role.description);
-    if (body.permissions && !role.locked) {
-      role.permissions = body.permissions as RolePermissionMatrix;
+    if (body.permissions) {
+      role.permissions = normalizePermissionMatrix(body.permissions as RolePermissionMatrix, role.id);
     }
+    role.locked = false;
     role.updatedAt = nowIso;
     appendAuditLog(dbState, {
       actionType: 'PERMISSION_CHANGE',
@@ -1446,7 +1495,16 @@ export async function handleLocalApiRequest<T>(
     const id = decodeURIComponent(roleIdMatch[1]);
     const role = dbState.roles.find((r) => r.id === id);
     if (!role) throw makeHttpError('Role not found.', 404);
-    if (role.locked) throw makeHttpError('Locked system roles cannot be deleted.', 400);
+    if (role.id === 'role-super-admin') {
+      throw makeHttpError('Super Admin role cannot be deleted.', 400);
+    }
+    const assignedCount = dbState.users.filter((u) => u.roleId === id).length;
+    if (assignedCount > 0) {
+      throw makeHttpError(
+        `Cannot delete "${role.name}" while ${assignedCount} user(s) are assigned to it.`,
+        409
+      );
+    }
     dbState.roles = dbState.roles.filter((r) => r.id !== id);
     saveWorkspaceSections(dbState, ['roles']);
     return { ok: true } as T;
@@ -1511,7 +1569,10 @@ export async function handleLocalApiRequest<T>(
   }
 
   if (method === 'POST' && cleanPath === '/api/settings/hubs') {
-    requirePerm('settings', 'general', 'update');
+    requireAnyPerm([
+      ['settings', 'regions_cities', 'write'],
+      ['settings', 'general', 'update'],
+    ]);
     const hubs = resolveOperatingHubs(dbState.settings.operatingHubs, false);
     const hub: SomaliHub = {
       id: newEntityId('hub'),
@@ -1534,7 +1595,10 @@ export async function handleLocalApiRequest<T>(
 
   const hubIdMatch = cleanPath.match(/^\/api\/settings\/hubs\/([^/]+)$/);
   if (hubIdMatch && method === 'PATCH') {
-    requirePerm('settings', 'general', 'update');
+    requireAnyPerm([
+      ['settings', 'regions_cities', 'update'],
+      ['settings', 'general', 'update'],
+    ]);
     const id = decodeURIComponent(hubIdMatch[1]);
     const hubs = resolveOperatingHubs(dbState.settings.operatingHubs, false);
     const hub = hubs.find((h) => h.id === id);
@@ -1555,7 +1619,10 @@ export async function handleLocalApiRequest<T>(
   }
 
   if (hubIdMatch && method === 'DELETE') {
-    requirePerm('settings', 'general', 'update');
+    requireAnyPerm([
+      ['settings', 'regions_cities', 'update'],
+      ['settings', 'general', 'update'],
+    ]);
     const id = decodeURIComponent(hubIdMatch[1]);
     const hubs = resolveOperatingHubs(dbState.settings.operatingHubs, false).filter(
       (h) => h.id !== id
@@ -1568,14 +1635,20 @@ export async function handleLocalApiRequest<T>(
 
   // ---------------- PROFILE ----------------
   if (method === 'PATCH' && cleanPath === '/api/profile') {
-    const session = requireSession();
+    const session = requirePerm('settings', 'security', 'update');
     const record = dbState.users.find((u) => u.id === session.user.id);
     if (record) {
       if (body.fullName !== undefined) record.fullName = str(body.fullName, record.fullName);
       if (body.phone !== undefined) record.phone = str(body.phone, record.phone);
       if (body.terminal !== undefined) record.terminal = str(body.terminal) || undefined;
       if (body.region !== undefined) record.region = str(body.region) || undefined;
-      if (body.avatarUrl !== undefined) record.avatarUrl = str(body.avatarUrl) || undefined;
+      if (body.avatarUrl !== undefined) {
+        if (!hasPermission(session.effectiveRole.permissions, 'settings', 'security', 'write') &&
+            !hasPermission(session.effectiveRole.permissions, 'settings', 'security', 'update')) {
+          throw makeHttpError('You do not have permission to update profile photo.', 403);
+        }
+        record.avatarUrl = str(body.avatarUrl) || undefined;
+      }
       record.updatedAt = nowIso;
       session.user = toPublicUser(record);
       saveWorkspaceSections(dbState, ['users']);
@@ -1592,8 +1665,22 @@ export async function handleLocalApiRequest<T>(
   // ---------------- BULK IMPORT ----------------
   const importMatch = cleanPath.match(/^\/api\/bulk-import\/([^/]+)$/);
   if (method === 'POST' && importMatch) {
-    const session = requireSession();
     const entity = decodeURIComponent(importMatch[1]);
+    const entityPermChecks: Record<
+      string,
+      Array<[keyof RolePermissionMatrix, string, 'read' | 'write' | 'update' | 'import' | 'export']>
+    > = {
+      shipments: [['map', 'live_tracking', 'import'], ['map', 'live_tracking', 'write']],
+      customers: [['customers', 'directory', 'import'], ['customers', 'directory', 'write']],
+      vehicles: [['fleet', 'registry', 'import'], ['fleet', 'registry', 'write']],
+      inventory: [['inventory', 'stock', 'import'], ['inventory', 'stock', 'write']],
+      hubs: [['settings', 'general', 'import'], ['settings', 'regions_cities', 'write']],
+      load_requests: [['customers', 'submissions', 'import'], ['customers', 'submissions', 'write']],
+      alert_rules: [['notifications', 'rules', 'import'], ['notifications', 'rules', 'write']],
+      users: [['management', 'users', 'import'], ['management', 'users', 'write']],
+    };
+    const checks = entityPermChecks[entity];
+    const session = checks ? requireAnyPerm(checks) : requireSession();
     const rows = Array.isArray(body.rows) ? (body.rows as Record<string, unknown>[]) : [];
     let imported = 0;
     let skipped = 0;

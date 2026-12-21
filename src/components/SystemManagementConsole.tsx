@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AtSign,
   Ban,
@@ -52,7 +52,11 @@ import { apiRequest } from '../lib/api.ts';
 import { downloadSafeCsv } from '../lib/exports.ts';
 import {
   createEmptyMatrix,
+  getRolePermissionStats,
+  getTotalApplicablePowers,
   hasPermission,
+  isActionApplicable,
+  normalizePermissionMatrix,
   RBAC_ACTIONS,
   RBAC_PAGES,
 } from '../lib/rbac.ts';
@@ -157,11 +161,30 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
   const [auditStatusFilter, setAuditStatusFilter] = useState<'All' | AuditStatus>('All');
   const [selectedAudit, setSelectedAudit] = useState<AuditLogEntry | null>(null);
 
+  const canReadUsers = hasPermission(permissions, 'management', 'users', 'read');
+  const canReadRoles = hasPermission(permissions, 'management', 'roles', 'read');
+  const canReadHistory = hasPermission(permissions, 'management', 'history', 'read');
+  const canReadAudit = hasPermission(permissions, 'management', 'audit', 'read');
   const canUsersWrite = hasPermission(permissions, 'management', 'users', 'write');
   const canUsersUpdate = hasPermission(permissions, 'management', 'users', 'update');
+  const canUsersExport = hasPermission(permissions, 'management', 'users', 'export');
   const canRolesWrite = hasPermission(permissions, 'management', 'roles', 'write');
   const canRolesUpdate = hasPermission(permissions, 'management', 'roles', 'update');
+  const canRolesExport = hasPermission(permissions, 'management', 'roles', 'export');
+  const canHistoryExport = hasPermission(permissions, 'management', 'history', 'export');
   const canAuditExport = hasPermission(permissions, 'management', 'audit', 'export');
+  const [matrixStateFilter, setMatrixStateFilter] = useState<'all' | 'granted' | 'locked'>('all');
+
+  useEffect(() => {
+    const allowed: Array<'users' | 'roles' | 'history' | 'audit'> = [];
+    if (canReadUsers) allowed.push('users');
+    if (canReadRoles) allowed.push('roles');
+    if (canReadHistory) allowed.push('history');
+    if (canReadAudit) allowed.push('audit');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadUsers, canReadRoles, canReadHistory, canReadAudit, activeTab]);
 
   const filteredUsers = useMemo(() => {
     const q = userQuery.trim().toLowerCase();
@@ -181,8 +204,9 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
   const filteredRoles = useMemo(() => {
     const q = roleQuery.trim().toLowerCase();
     return roles.filter((r) => {
-      if (roleTypeFilter === 'Locked' && !r.locked) return false;
-      if (roleTypeFilter === 'Custom' && r.locked) return false;
+      const isSuperLocked = r.id === 'role-super-admin';
+      if (roleTypeFilter === 'Locked' && !isSuperLocked) return false;
+      if (roleTypeFilter === 'Custom' && isSuperLocked) return false;
       if (!q) return true;
       return r.name.toLowerCase().includes(q) || r.description.toLowerCase().includes(q);
     });
@@ -237,8 +261,9 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     setSelectedRoleId(role.id);
     setDraftRoleName(role.name);
     setDraftRoleDesc(role.description);
-    setDraftMatrix(JSON.parse(JSON.stringify(role.permissions)) as RolePermissionMatrix);
+    setDraftMatrix(normalizePermissionMatrix(role.permissions, role.id));
     setMatrixSearch('');
+    setMatrixStateFilter('all');
     setCollapsedMatrixModules({});
     setShowRoleModal(true);
   };
@@ -249,6 +274,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     setDraftRoleDesc('');
     setDraftMatrix(createEmptyMatrix(false));
     setMatrixSearch('');
+    setMatrixStateFilter('all');
     setCollapsedMatrixModules({});
     setShowRoleModal(true);
   };
@@ -257,60 +283,51 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     setCreatingNewRole(true);
     setDraftRoleName(`${tVal(role.name)} (${tr('Copy')})`);
     setDraftRoleDesc(tVal(role.description));
-    setDraftMatrix(JSON.parse(JSON.stringify(role.permissions)) as RolePermissionMatrix);
+    setDraftMatrix(normalizePermissionMatrix(role.permissions));
     setMatrixSearch('');
+    setMatrixStateFilter('all');
     setCollapsedMatrixModules({});
     setShowRoleModal(true);
   };
 
-  const totalMatrixPowers = useMemo(
-    () => RBAC_PAGES.reduce((acc, page) => acc + page.tabs.length * RBAC_ACTIONS.length, 0),
-    []
-  );
+  const totalMatrixPowers = useMemo(() => getTotalApplicablePowers(), []);
 
-  const countGrantedPermissions = (matrix: RolePermissionMatrix) => {
-    let count = 0;
-    for (const page of RBAC_PAGES) {
-      for (const tab of page.tabs) {
-        for (const action of RBAC_ACTIONS) {
-          if (matrix[page.id]?.[tab.id]?.[action]) count += 1;
-        }
-      }
-    }
-    return count;
-  };
+  const countGrantedPermissions = (matrix: RolePermissionMatrix) =>
+    getRolePermissionStats(matrix).grantedCount;
 
   const getRoleCoverage = (matrix: RolePermissionMatrix) => {
-    let grantedCount = 0;
-    const accessiblePages: string[] = [];
-    for (const page of RBAC_PAGES) {
-      let pageHasAccess = false;
-      for (const tab of page.tabs) {
-        for (const action of RBAC_ACTIONS) {
-          if (matrix[page.id]?.[tab.id]?.[action]) {
-            grantedCount += 1;
-            pageHasAccess = true;
-          }
-        }
-      }
-      if (pageHasAccess) {
-        accessiblePages.push(tVal(page.label));
-      }
-    }
-    const percent = totalMatrixPowers > 0 ? Math.round((grantedCount / totalMatrixPowers) * 100) : 0;
-    return { grantedCount, accessiblePages, percent };
+    const stats = getRolePermissionStats(matrix);
+    return {
+      grantedCount: stats.grantedCount,
+      accessiblePages: stats.accessiblePages.map((p) => tVal(p.label)),
+      accessibleTabCountByPage: stats.accessibleTabCountByPage,
+      percent: stats.percent,
+    };
   };
 
-  const isMatrixEditable = (creatingNewRole || (Boolean(selectedRole) && !selectedRole?.locked)) && canRolesUpdate;
+  const isSelectedRoleSuperAdmin = !creatingNewRole && selectedRole?.id === 'role-super-admin';
+  const isMatrixEditable = (creatingNewRole || (Boolean(selectedRole) && !isSelectedRoleSuperAdmin)) && canRolesUpdate;
 
   const toggleMatrixCell = (pageId: RbacPageId, tabId: string, action: RbacAction) => {
     if (!isMatrixEditable) return;
-    const clone = JSON.parse(JSON.stringify(activeMatrix)) as RolePermissionMatrix;
-    if (!clone[pageId]) clone[pageId] = {};
-    if (!clone[pageId][tabId]) {
-      clone[pageId][tabId] = { read: false, write: false, update: false, import: false, export: false };
+    const pageDef = RBAC_PAGES.find((p) => p.id === pageId);
+    const tabDef = pageDef?.tabs.find((t) => t.id === tabId);
+    if (!tabDef || !isActionApplicable(tabDef, action)) return;
+
+    const clone = normalizePermissionMatrix(activeMatrix);
+    const nextVal = !clone[pageId][tabId][action];
+    clone[pageId][tabId][action] = nextVal;
+
+    // Smart access cascade:
+    // Disabling 'read' locks all actions on that tab so no orphan permissions remain.
+    // Enabling any mutating/export action automatically enables 'read' so the tab is reachable.
+    if (action === 'read' && !nextVal) {
+      for (const act of RBAC_ACTIONS) {
+        clone[pageId][tabId][act] = false;
+      }
+    } else if (action !== 'read' && nextVal && isActionApplicable(tabDef, 'read')) {
+      clone[pageId][tabId].read = true;
     }
-    clone[pageId][tabId][action] = !clone[pageId][tabId][action];
     setDraftMatrix(clone);
   };
 
@@ -324,7 +341,35 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     const next = createEmptyMatrix(false);
     for (const page of RBAC_PAGES) {
       for (const tab of page.tabs) {
-        next[page.id][tab.id].read = true;
+        if (isActionApplicable(tab, 'read')) {
+          next[page.id][tab.id].read = true;
+        }
+      }
+    }
+    setDraftMatrix(next);
+  };
+
+  const applyFieldOpsMatrix = () => {
+    if (!isMatrixEditable) return;
+    const next = createEmptyMatrix(false);
+    for (const page of RBAC_PAGES) {
+      for (const tab of page.tabs) {
+        if (page.id === 'management') continue;
+        if (page.id === 'settings' && !['appearance', 'security'].includes(tab.id)) continue;
+        if (page.id === 'map' && tab.id === 'active_drivers') continue;
+        if (isActionApplicable(tab, 'read')) next[page.id][tab.id].read = true;
+        if (
+          ['map', 'customers', 'fleet', 'epod', 'inventory', 'notifications'].includes(page.id) &&
+          isActionApplicable(tab, 'write')
+        ) {
+          next[page.id][tab.id].write = true;
+        }
+        if (
+          ['map', 'epod', 'notifications', 'settings'].includes(page.id) &&
+          isActionApplicable(tab, 'update')
+        ) {
+          next[page.id][tab.id].update = true;
+        }
       }
     }
     setDraftMatrix(next);
@@ -335,16 +380,14 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
     const page = RBAC_PAGES.find((p) => p.id === pageId);
     if (!page) return;
     const allChecked = page.tabs.every((t) =>
-      RBAC_ACTIONS.every((action) => Boolean(activeMatrix[pageId]?.[t.id]?.[action]))
+      RBAC_ACTIONS.every(
+        (action) => !isActionApplicable(t, action) || Boolean(activeMatrix[pageId]?.[t.id]?.[action])
+      )
     );
-    const clone = JSON.parse(JSON.stringify(activeMatrix)) as RolePermissionMatrix;
-    if (!clone[pageId]) clone[pageId] = {};
+    const clone = normalizePermissionMatrix(activeMatrix);
     for (const tab of page.tabs) {
-      if (!clone[pageId][tab.id]) {
-        clone[pageId][tab.id] = { read: false, write: false, update: false, import: false, export: false };
-      }
       for (const action of RBAC_ACTIONS) {
-        clone[pageId][tab.id][action] = !allChecked;
+        clone[pageId][tab.id][action] = isActionApplicable(tab, action) ? !allChecked : false;
       }
     }
     setDraftMatrix(clone);
@@ -353,16 +396,20 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
   const toggleActionColumnPermissions = (action: RbacAction) => {
     if (!isMatrixEditable) return;
     const allChecked = RBAC_PAGES.every((page) =>
-      page.tabs.every((t) => Boolean(activeMatrix[page.id]?.[t.id]?.[action]))
+      page.tabs.every(
+        (t) => !isActionApplicable(t, action) || Boolean(activeMatrix[page.id]?.[t.id]?.[action])
+      )
     );
-    const clone = JSON.parse(JSON.stringify(activeMatrix)) as RolePermissionMatrix;
+    const clone = normalizePermissionMatrix(activeMatrix);
     for (const page of RBAC_PAGES) {
-      if (!clone[page.id]) clone[page.id] = {};
       for (const tab of page.tabs) {
-        if (!clone[page.id][tab.id]) {
-          clone[page.id][tab.id] = { read: false, write: false, update: false, import: false, export: false };
-        }
+        if (!isActionApplicable(tab, action)) continue;
         clone[page.id][tab.id][action] = !allChecked;
+        if (action === 'read' && allChecked) {
+          for (const act of RBAC_ACTIONS) clone[page.id][tab.id][act] = false;
+        } else if (action !== 'read' && !allChecked && isActionApplicable(tab, 'read')) {
+          clone[page.id][tab.id].read = true;
+        }
       }
     }
     setDraftMatrix(clone);
@@ -370,32 +417,43 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
 
   const toggleTabRowPermissions = (pageId: RbacPageId, tabId: string) => {
     if (!isMatrixEditable) return;
-    const allChecked = RBAC_ACTIONS.every((action) => Boolean(activeMatrix[pageId]?.[tabId]?.[action]));
-    const clone = JSON.parse(JSON.stringify(activeMatrix)) as RolePermissionMatrix;
-    if (!clone[pageId]) clone[pageId] = {};
-    if (!clone[pageId][tabId]) {
-      clone[pageId][tabId] = { read: false, write: false, update: false, import: false, export: false };
-    }
+    const pageDef = RBAC_PAGES.find((p) => p.id === pageId);
+    const tabDef = pageDef?.tabs.find((t) => t.id === tabId);
+    if (!tabDef) return;
+    const allChecked = RBAC_ACTIONS.every(
+      (action) => !isActionApplicable(tabDef, action) || Boolean(activeMatrix[pageId]?.[tabId]?.[action])
+    );
+    const clone = normalizePermissionMatrix(activeMatrix);
     for (const action of RBAC_ACTIONS) {
-      clone[pageId][tabId][action] = !allChecked;
+      clone[pageId][tabId][action] = isActionApplicable(tabDef, action) ? !allChecked : false;
     }
     setDraftMatrix(clone);
   };
 
   const filteredMatrixPages = useMemo(() => {
     const q = matrixSearch.trim().toLowerCase();
-    if (!q) return RBAC_PAGES;
     return RBAC_PAGES.map((page) => {
       const pageMatches =
-        tVal(page.label).toLowerCase().includes(q) || page.label.toLowerCase().includes(q);
-      if (pageMatches) return page;
-      const matchingTabs = page.tabs.filter(
-        (t) => tVal(t.label).toLowerCase().includes(q) || t.label.toLowerCase().includes(q)
-      );
+        !q ||
+        tVal(page.label).toLowerCase().includes(q) ||
+        page.label.toLowerCase().includes(q) ||
+        page.description.toLowerCase().includes(q);
+      const matchingTabs = page.tabs.filter((t) => {
+        const textOk =
+          pageMatches ||
+          tVal(t.label).toLowerCase().includes(q) ||
+          t.label.toLowerCase().includes(q) ||
+          t.controls.toLowerCase().includes(q);
+        if (!textOk) return false;
+        const hasRead = Boolean(activeMatrix[page.id]?.[t.id]?.read);
+        if (matrixStateFilter === 'granted' && !hasRead) return false;
+        if (matrixStateFilter === 'locked' && hasRead) return false;
+        return true;
+      });
       if (matchingTabs.length === 0) return null;
       return { ...page, tabs: matchingTabs };
     }).filter((p): p is (typeof RBAC_PAGES)[number] => p !== null);
-  }, [matrixSearch, tVal]);
+  }, [matrixSearch, matrixStateFilter, activeMatrix, tVal]);
 
   const areAllMatrixModulesCollapsed =
     RBAC_PAGES.length > 0 && RBAC_PAGES.every((p) => Boolean(collapsedMatrixModules[p.id]));
@@ -429,7 +487,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
         setDraftMatrix(null);
         setShowRoleModal(false);
         setFeedback(tr('Created custom role preset "{0}".', res.role.name));
-      } else if (selectedRole && !selectedRole.locked) {
+      } else if (selectedRole && selectedRole.id !== 'role-super-admin') {
         await apiRequest(`/api/management/roles/${selectedRole.id}`, {
           method: 'PATCH',
           body: JSON.stringify({
@@ -453,7 +511,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
   };
 
   const handleDeleteRole = async (role: RolePreset) => {
-    if (role.locked) return;
+    if (role.id === 'role-super-admin') return;
     setBusy(true);
     setFeedback(null);
     try {
@@ -751,10 +809,18 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
         title={tr('System Management & Access Control')}
         subtitle={tr('Provision operator accounts, configure granular RBAC permission presets, and inspect audit logs.')}
         tabs={[
-          { id: 'users', label: tr('System Users'), icon: Users, count: users.length },
-          { id: 'roles', label: tr('Roles & Powers'), icon: Shield, count: roles.length },
-          { id: 'history', label: tr('History Actions'), icon: History, count: historyActions.length },
-          { id: 'audit', label: tr('Security Audit'), icon: FileSearch, count: auditLogs.length },
+          ...(canReadUsers
+            ? [{ id: 'users' as const, label: tr('System Users'), icon: Users, count: users.length }]
+            : []),
+          ...(canReadRoles
+            ? [{ id: 'roles' as const, label: tr('Roles & Powers'), icon: Shield, count: roles.length }]
+            : []),
+          ...(canReadHistory
+            ? [{ id: 'history' as const, label: tr('History Actions'), icon: History, count: historyActions.length }]
+            : []),
+          ...(canReadAudit
+            ? [{ id: 'audit' as const, label: tr('Security Audit'), icon: FileSearch, count: auditLogs.length }]
+            : []),
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -786,52 +852,64 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
           <ToolbarDataMenu
             exportConfig={
               activeTab === 'users'
-                ? {
-                    fileNameBase: 'sahan-xamuul-users',
-                    pdfTitle: 'System Users Directory',
-                    headers: ['Full Name', 'Username', 'Email', 'Phone', 'Role', 'Terminal', 'Region', 'Status'],
-                    rows: filteredUsers.map((u) => [
-                      u.fullName,
-                      `@${u.username}`,
-                      u.email,
-                      u.phone || '-',
-                      u.roleName,
-                      u.terminal || '-',
-                      u.region || '-',
-                      u.status,
-                    ]),
-                  }
+                ? canUsersExport
+                  ? {
+                      fileNameBase: 'sahan-xamuul-users',
+                      pdfTitle: 'System Users Directory',
+                      headers: ['Full Name', 'Username', 'Email', 'Phone', 'Role', 'Terminal', 'Region', 'Status'],
+                      rows: filteredUsers.map((u) => [
+                        u.fullName,
+                        `@${u.username}`,
+                        u.email,
+                        u.phone || '-',
+                        u.roleName,
+                        u.terminal || '-',
+                        u.region || '-',
+                        u.status,
+                      ]),
+                    }
+                  : undefined
                 : activeTab === 'roles'
-                ? {
-                    fileNameBase: 'sahan-xamuul-roles',
-                    pdfTitle: 'RBAC Roles & Permission Presets',
-                    headers: ['Role Name', 'Type', 'Description', 'Updated At'],
-                    rows: filteredRoles.map((r) => [
-                      r.name,
-                      r.locked ? 'System Locked' : 'Custom',
-                      r.description,
-                      new Date(r.updatedAt).toLocaleString(locale),
-                    ]),
-                  }
+                ? canRolesExport
+                  ? {
+                      fileNameBase: 'sahan-xamuul-roles',
+                      pdfTitle: 'RBAC Roles & Permission Presets',
+                      headers: ['Role Name', 'Type', 'Granted Powers', 'Total Controls', 'Coverage %', 'Assigned Users', 'Updated At'],
+                      rows: filteredRoles.map((r) => {
+                        const stats = getRolePermissionStats(r.permissions);
+                        return [
+                          r.name,
+                          r.id === 'role-super-admin' ? 'Protected Super Admin' : 'Editable',
+                          stats.grantedCount,
+                          stats.totalPowers,
+                          `${stats.percent}%`,
+                          users.filter((u) => u.roleId === r.id).length,
+                          new Date(r.updatedAt).toLocaleString(locale),
+                        ];
+                      }),
+                    }
+                  : undefined
                 : activeTab === 'history'
+                ? canHistoryExport
+                  ? {
+                      fileNameBase: 'sahan-xamuul-history',
+                      pdfTitle: 'Operational History Actions',
+                      headers: ['Timestamp', 'Module', 'Action', 'Entity Code', 'Actor', 'Role', 'Summary'],
+                      rows: filteredHistory.map((h) => [
+                        new Date(h.timestamp).toLocaleString(locale),
+                        h.module,
+                        h.action,
+                        h.entityCode || '-',
+                        h.actorName,
+                        h.actorRole,
+                        h.summary,
+                      ]),
+                    }
+                  : undefined
+                : canAuditExport
                 ? {
-                    fileNameBase: 'sahan-xamuul-history',
-                    pdfTitle: 'Operational History Actions',
-                    headers: ['Timestamp', 'Module', 'Action', 'Entity Code', 'Actor', 'Role', 'Summary'],
-                    rows: filteredHistory.map((h) => [
-                      new Date(h.timestamp).toLocaleString(locale),
-                      h.module,
-                      h.action,
-                      h.entityCode || '-',
-                      h.actorName,
-                      h.actorRole,
-                      h.summary,
-                    ]),
-                  }
-                : {
                     fileNameBase: 'sahan-xamuul-security-audit',
                     pdfTitle: 'Security Audit Trail',
-                    disabled: !canAuditExport,
                     headers: ['Timestamp', 'Action Type', 'Status', 'Actor', 'Role', 'Resource', 'Summary', 'IP Address'],
                     rows: filteredAudits.map((a) => [
                       a.timestamp,
@@ -855,6 +933,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         .catch(() => {});
                     },
                   }
+                : undefined
             }
             importConfig={
               activeTab === 'users' &&
@@ -1129,6 +1208,42 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
       {/* TAB 2: ROLES & POWERS PRESETS */}
       {activeTab === 'roles' && (
         <div className="space-y-4">
+          {/* Governance Summary Strip */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x rtl:divide-x-reverse divide-slate-200/80 dark:divide-slate-800/80 rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs overflow-hidden">
+            <div className="px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {tr('Total Roles')}
+              </p>
+              <p dir="ltr" className="mt-0.5 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+                {roles.length}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {tr('Editable Roles')}
+              </p>
+              <p dir="ltr" className="mt-0.5 font-mono text-lg font-bold tabular-nums text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]">
+                {roles.filter((r) => r.id !== 'role-super-admin').length}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {tr('System Modules')}
+              </p>
+              <p dir="ltr" className="mt-0.5 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+                {RBAC_PAGES.length}
+              </p>
+            </div>
+            <div className="px-4 py-3">
+              <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                {tr('Controllable Powers')}
+              </p>
+              <p dir="ltr" className="mt-0.5 font-mono text-lg font-bold tabular-nums text-slate-900 dark:text-white">
+                {totalMatrixPowers}
+              </p>
+            </div>
+          </div>
+
           <PageToolbar meta={tr('{0} of {1} preset(s)', filteredRoles.length, roles.length)}>
             <ToolbarSearch
               value={roleQuery}
@@ -1141,12 +1256,12 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                 onChange={setRoleTypeFilter}
                 options={[
                   { id: 'All', label: tr('All Presets') },
-                  { id: 'Locked', label: tr('System Locked') },
-                  { id: 'Custom', label: tr('Custom') },
+                  { id: 'Locked', label: tr('Protected') },
+                  { id: 'Custom', label: tr('Editable') },
                 ]}
               />
 
-              {/* Cards / Table View Switcher */}
+              {/* Cards / Module Matrix View Switcher */}
               <div
                 role="group"
                 aria-label={tr('View mode')}
@@ -1169,8 +1284,8 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                 <button
                   type="button"
                   onClick={() => setRolesViewMode('table')}
-                  title={tr('Table View')}
-                  aria-label={tr('Table View')}
+                  title={tr('Module Matrix')}
+                  aria-label={tr('Module Matrix')}
                   aria-pressed={rolesViewMode === 'table'}
                   className={`h-7.5 w-8 inline-flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
                     rolesViewMode === 'table'
@@ -1198,7 +1313,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       setRoleQuery('');
                       setRoleTypeFilter('All');
                     }}
-                    className="h-9 inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="h-9 inline-flex items-center rounded-lg border border-slate-200 dark:border-slate-700 px-3.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {tr('Reset Filters')}
                   </button>
@@ -1207,7 +1322,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   <button
                     type="button"
                     onClick={startCreateRole}
-                    className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] px-3.5 text-xs font-semibold text-white transition-colors cursor-pointer"
+                    className="h-9 inline-flex items-center gap-1.5 rounded-lg bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] px-3.5 text-xs font-semibold text-white transition-colors cursor-pointer whitespace-nowrap"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>{tr('New Role Preset')}</span>
@@ -1220,7 +1335,9 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
               {filteredRoles.map((r) => {
                 const { grantedCount, accessiblePages, percent } = getRoleCoverage(r.permissions);
                 const assignedUsers = users.filter((u) => u.roleId === r.id);
-                const canEdit = !r.locked && canRolesUpdate;
+                const isSuperAdminRole = r.id === 'role-super-admin';
+                const canEdit = !isSuperAdminRole && canRolesUpdate;
+                const hasAssignedUsers = assignedUsers.length > 0;
                 const modulePreview =
                   accessiblePages.length > 0
                     ? accessiblePages.slice(0, 3).join(' · ') +
@@ -1230,15 +1347,15 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                 return (
                   <article
                     key={r.id}
-                    className="group flex flex-col rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs hover:border-[var(--brand-primary)]/40 dark:hover:border-[var(--brand-dark-accent)]/40 hover:shadow-md transition-all duration-200 overflow-hidden"
+                    className="group flex flex-col rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs hover:border-[var(--brand-primary)]/40 dark:hover:border-[var(--brand-dark-accent)]/40 transition-colors duration-200 overflow-hidden"
                   >
                     <div className="p-4 sm:p-5 flex-1 flex flex-col gap-3.5">
-                      {/* Header: Role Icon, Title & Lock State */}
+                      {/* Header: Role Icon, Title & Protection State */}
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <div
                             className={`h-10 w-10 rounded-xl flex items-center justify-center shrink-0 border ${
-                              r.locked
+                              isSuperAdminRole
                                 ? 'bg-slate-100/90 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80 text-slate-600 dark:text-slate-300'
                                 : 'bg-[var(--brand-soft)] dark:bg-sky-500/10 border-[var(--brand-primary)]/20 dark:border-[var(--brand-dark-accent)]/25 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]'
                             }`}
@@ -1250,16 +1367,16 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                               {tVal(r.name)}
                             </h3>
                             <p className="mt-0.5 flex items-center gap-1.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                              {r.locked ? (
+                              {isSuperAdminRole ? (
                                 <>
                                   <Lock className="h-3 w-3 shrink-0" />
-                                  <span>{tr('Locked System')}</span>
+                                  <span>{tr('Protected Core')}</span>
                                 </>
                               ) : (
                                 <>
                                   <Unlock className="h-3 w-3 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] shrink-0" />
                                   <span className="text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]">
-                                    {tr('Custom / Editable')}
+                                    {tr('Editable')}
                                   </span>
                                 </>
                               )}
@@ -1349,7 +1466,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       <button
                         type="button"
                         onClick={() => startSelectRole(r)}
-                        className={`flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-all cursor-pointer ${
+                        className={`flex-1 h-9 inline-flex items-center justify-center gap-1.5 rounded-xl px-3 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                           canEdit
                             ? 'bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] text-white shadow-2xs'
                             : 'border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:border-[var(--brand-primary)]/40 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)]'
@@ -1374,11 +1491,15 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       {canEdit && (
                         <button
                           type="button"
-                          disabled={busy}
+                          disabled={busy || hasAssignedUsers}
                           onClick={() => void handleDeleteRole(r)}
-                          title={tr('Delete role preset')}
+                          title={
+                            hasAssignedUsers
+                              ? tr('Reassign {0} user(s) before deleting this role', assignedUsers.length)
+                              : tr('Delete role preset')
+                          }
                           aria-label={tr('Delete {0}', tVal(r.name))}
-                          className="h-9 w-9 inline-flex items-center justify-center rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300 dark:hover:border-rose-800 transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                          className="h-9 w-9 inline-flex items-center justify-center rounded-xl border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300 dark:hover:border-rose-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-slate-400 disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200/90 disabled:dark:hover:border-slate-700/80 shrink-0"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -1389,106 +1510,137 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
               })}
             </div>
           ) : (
+            /* Global Role × 9-Module Access Comparison Matrix */
             <div className="rounded-2xl border border-slate-200/90 dark:border-slate-800/90 bg-white dark:bg-[#0D1526] shadow-2xs overflow-x-auto">
-              <table className="w-full text-start text-xs">
-                <thead className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/85 dark:bg-slate-950/60 text-slate-500 dark:text-slate-400">
+              <table className="w-full text-start text-xs border-collapse">
+                <thead className="border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/90 dark:bg-slate-950/70 text-slate-500 dark:text-slate-400">
                   <tr>
-                    <th className="px-4 py-3 text-start font-semibold whitespace-nowrap">
+                    <th className="sticky start-0 z-10 bg-slate-50/95 dark:bg-slate-950/95 px-4 py-3 text-start font-semibold whitespace-nowrap border-e border-slate-200/70 dark:border-slate-800/70">
                       {tr('Role Preset')}
                     </th>
-                    <th className="px-4 py-3 text-start font-semibold whitespace-nowrap">
-                      {tr('Type')}
+                    <th className="px-3 py-3 text-center font-semibold whitespace-nowrap">
+                      {tr('Users')}
                     </th>
-                    <th className="px-4 py-3 text-end font-semibold whitespace-nowrap">
-                      {tr('Assigned Users')}
+                    <th className="px-3 py-3 text-end font-semibold whitespace-nowrap border-e border-slate-200/70 dark:border-slate-800/70">
+                      {tr('Coverage')}
                     </th>
-                    <th className="px-4 py-3 text-end font-semibold whitespace-nowrap">
-                      {tr('Granted Powers')}
-                    </th>
-                    <th className="px-4 py-3 text-end font-semibold whitespace-nowrap">
+                    {RBAC_PAGES.map((page) => (
+                      <th
+                        key={page.id}
+                        title={page.description}
+                        className="px-2 py-3 text-center font-semibold whitespace-nowrap max-w-[96px]"
+                      >
+                        <span className="block truncate text-[11px]">{tVal(page.label)}</span>
+                      </th>
+                    ))}
+                    <th className="px-4 py-3 text-end font-semibold whitespace-nowrap border-s border-slate-200/70 dark:border-slate-800/70">
                       {tr('Actions')}
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
                   {filteredRoles.map((r) => {
-                    const { grantedCount, accessiblePages, percent } = getRoleCoverage(r.permissions);
+                    const { grantedCount, accessibleTabCountByPage, percent } = getRoleCoverage(r.permissions);
                     const assignedCount = users.filter((u) => u.roleId === r.id).length;
-                    const canEdit = !r.locked && canRolesUpdate;
+                    const isSuperAdminRole = r.id === 'role-super-admin';
+                    const canEdit = !isSuperAdminRole && canRolesUpdate;
+                    const hasAssignedUsers = assignedCount > 0;
                     return (
                       <tr
                         key={r.id}
                         className="group hover:bg-slate-50/80 dark:hover:bg-slate-900/45 transition-colors"
                       >
-                        <td className="px-4 py-3.5 text-start whitespace-nowrap">
-                          <div className="flex items-center gap-3 min-w-0">
+                        <td className="sticky start-0 z-10 bg-white dark:bg-[#0D1526] group-hover:bg-slate-50 dark:group-hover:bg-slate-900/85 px-4 py-3 text-start whitespace-nowrap border-e border-slate-200/70 dark:border-slate-800/70 transition-colors">
+                          <div className="flex items-center gap-2.5 min-w-0">
                             <div
-                              className={`h-9 w-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                                r.locked
+                              className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                                isSuperAdminRole
                                   ? 'bg-slate-100/90 dark:bg-slate-800/70 border-slate-200/80 dark:border-slate-700/80 text-slate-600 dark:text-slate-300'
                                   : 'bg-[var(--brand-soft)] dark:bg-sky-500/10 border-[var(--brand-primary)]/20 dark:border-[var(--brand-dark-accent)]/25 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]'
                               }`}
                             >
-                              <Shield className="h-4 w-4" />
+                              <Shield className="h-3.5 w-3.5" />
                             </div>
                             <div className="min-w-0">
-                              <p className="font-display text-xs sm:text-[13px] font-bold text-slate-900 dark:text-slate-100 truncate">
+                              <p className="font-display text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
                                 {tVal(r.name)}
                               </p>
-                              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                                <span dir="ltr" className="font-mono tabular-nums font-medium">
-                                  {accessiblePages.length}/{RBAC_PAGES.length}
-                                </span>{' '}
-                                {tr('Modules')}
+                              <p className="mt-0.5 flex items-center gap-1 text-[10px] font-medium text-slate-500 dark:text-slate-400">
+                                {isSuperAdminRole ? (
+                                  <>
+                                    <Lock className="h-2.5 w-2.5 shrink-0" />
+                                    <span>{tr('Protected Core')}</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Unlock className="h-2.5 w-2.5 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] shrink-0" />
+                                    <span>{tr('Editable')}</span>
+                                  </>
+                                )}
                               </p>
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-start whitespace-nowrap">
-                          {r.locked ? (
-                            <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 font-medium">
-                              <Lock className="h-3.5 w-3.5 shrink-0" />
-                              <span>{tr('Locked System')}</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1.5 font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]">
-                              <Unlock className="h-3.5 w-3.5 shrink-0" />
-                              <span>{tr('Custom / Editable')}</span>
-                            </span>
-                          )}
+                        <td className="px-3 py-3 text-center whitespace-nowrap">
+                          <span dir="ltr" className="font-mono text-xs tabular-nums font-semibold text-slate-700 dark:text-slate-300">
+                            {assignedCount}
+                          </span>
                         </td>
-                        <td className="px-4 py-3.5 text-end whitespace-nowrap">
-                          <div className="inline-flex items-center justify-end gap-1.5 font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
-                            <Users className="h-3.5 w-3.5 text-slate-400 shrink-0" />
-                            <span dir="ltr">{assignedCount}</span>
-                          </div>
-                        </td>
-                        <td className="px-4 py-3.5 text-end whitespace-nowrap">
-                          <div className="inline-flex flex-col items-end gap-1.5 min-w-[128px]">
-                            <div dir="ltr" className="flex items-center gap-2 font-mono tabular-nums">
-                              <span className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                                {grantedCount} / {totalMatrixPowers}
-                              </span>
-                              <span className="text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]">
-                                {percent}%
-                              </span>
-                            </div>
-                            <div className="h-1.5 w-28 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
+                        <td className="px-3 py-3 text-end whitespace-nowrap border-e border-slate-200/70 dark:border-slate-800/70">
+                          <div className="inline-flex flex-col items-end gap-1 min-w-[84px]">
+                            <span dir="ltr" className="font-mono text-[11px] tabular-nums font-semibold text-slate-800 dark:text-slate-200">
+                              {percent}%
+                            </span>
+                            <div className="h-1 w-20 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden">
                               <div
-                                className="h-full rounded-full bg-[var(--brand-primary)] transition-all duration-300"
+                                className="h-full rounded-full bg-[var(--brand-primary)]"
                                 style={{ width: `${Math.max(percent, grantedCount > 0 ? 4 : 0)}%` }}
                               />
                             </div>
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-end whitespace-nowrap">
+                        {RBAC_PAGES.map((page) => {
+                          const openTabs = accessibleTabCountByPage[page.id] ?? 0;
+                          const totalTabs = page.tabs.length;
+                          const isFull = openTabs === totalTabs && totalTabs > 0;
+                          const isPartial = openTabs > 0 && openTabs < totalTabs;
+                          return (
+                            <td key={page.id} className="px-1.5 py-2.5 text-center whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => startSelectRole(r)}
+                                title={`${tVal(r.name)} · ${tVal(page.label)}: ${openTabs}/${totalTabs}`}
+                                aria-label={`${tVal(r.name)} ${tVal(page.label)} ${openTabs} of ${totalTabs}`}
+                                className={`mx-auto inline-flex h-7 min-w-[44px] items-center justify-center gap-1 rounded-md px-1.5 font-mono text-[11px] tabular-nums transition-colors cursor-pointer ${
+                                  isFull
+                                    ? 'bg-[var(--brand-soft)] dark:bg-sky-500/15 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] font-semibold hover:opacity-85'
+                                    : isPartial
+                                    ? 'bg-slate-100/90 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 font-semibold hover:bg-slate-200/80 dark:hover:bg-slate-700/80'
+                                    : 'text-slate-300 dark:text-slate-600 hover:bg-slate-100/70 dark:hover:bg-slate-800/60'
+                                }`}
+                              >
+                                {isFull ? (
+                                  <>
+                                    <Check className="h-3 w-3 shrink-0 stroke-[2.5]" />
+                                    <span dir="ltr">{openTabs}/{totalTabs}</span>
+                                  </>
+                                ) : isPartial ? (
+                                  <span dir="ltr">{openTabs}/{totalTabs}</span>
+                                ) : (
+                                  <Minus className="h-3.5 w-3.5 shrink-0" />
+                                )}
+                              </button>
+                            </td>
+                          );
+                        })}
+                        <td className="px-4 py-3 text-end whitespace-nowrap border-s border-slate-200/70 dark:border-slate-800/70">
                           <div className="inline-flex items-center justify-end gap-1.5">
                             <button
                               type="button"
                               onClick={() => startSelectRole(r)}
-                              className={`h-8 inline-flex items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition-all cursor-pointer shadow-2xs ${
+                              className={`h-8 inline-flex items-center gap-1.5 rounded-lg px-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
                                 canEdit
-                                  ? 'bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] text-white'
+                                  ? 'bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] text-white shadow-2xs'
                                   : 'border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/40'
                               }`}
                               title={
@@ -1506,7 +1658,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                                 onClick={() => startCloneRole(r)}
                                 title={tr('Duplicate as custom role')}
                                 aria-label={tr('Duplicate {0}', tVal(r.name))}
-                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/40 transition-all cursor-pointer shadow-2xs"
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-300 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/40 transition-colors cursor-pointer"
                               >
                                 <Copy className="h-3.5 w-3.5" />
                               </button>
@@ -1514,10 +1666,14 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                             {canEdit && (
                               <button
                                 type="button"
-                                disabled={busy}
+                                disabled={busy || hasAssignedUsers}
                                 onClick={() => void handleDeleteRole(r)}
-                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300 dark:hover:border-rose-800 transition-all cursor-pointer shadow-2xs disabled:opacity-50"
-                                title={tr('Delete role preset')}
+                                className="h-8 w-8 inline-flex items-center justify-center rounded-lg border border-slate-200/90 dark:border-slate-700/80 bg-white dark:bg-slate-900 text-slate-400 hover:text-rose-600 dark:hover:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/30 hover:border-rose-300 dark:hover:border-rose-800 transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:text-slate-400 disabled:hover:bg-white disabled:dark:hover:bg-slate-900 disabled:hover:border-slate-200/90 disabled:dark:hover:border-slate-700/80"
+                                title={
+                                  hasAssignedUsers
+                                    ? tr('Reassign {0} user(s) before deleting this role', assignedCount)
+                                    : tr('Delete role preset')
+                                }
                                 aria-label={tr('Delete {0}', tVal(r.name))}
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -1927,9 +2083,11 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
             : tr('{0} Permission Matrix', tVal(selectedRole?.name || tr('Role')))
         }
         subtitle={
-          !creatingNewRole && selectedRole?.locked
-            ? tr('Locked system preset (read-only view).')
-            : tr('Configure granular Read, Write, Update, Import, and Export permissions per module.')
+          isSelectedRoleSuperAdmin
+            ? tr('Protected core preset (read-only safety lock).')
+            : !isMatrixEditable
+            ? tr('Read-only permission view.')
+            : tr('Lock or grant access across every page, tab, section, and button in real time.')
         }
         icon={<Shield className="h-4 w-4" />}
         size="2xl"
@@ -1941,38 +2099,52 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
             !creatingNewRole && selectedRole
               ? users.filter((u) => u.roleId === selectedRole.id).length
               : 0;
+          const isFilteringMatrix = Boolean(matrixSearch.trim()) || matrixStateFilter !== 'all';
 
           return (
             <form onSubmit={handleSaveRole} className="flex-1 min-h-0 flex flex-col">
               {/* Top Role Identity, Coverage & Controls (Pinned) */}
               <div className="px-4 sm:px-6 pt-4 pb-3.5 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-slate-950/35 space-y-3 shrink-0">
                 {isMatrixEditable ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        {tr('Role Name')}
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        value={draftRoleName}
-                        onChange={(e) => setDraftRoleName(e.target.value)}
-                        placeholder={tr('e.g. Regional Port Coordinator')}
-                        className="w-full h-9 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:border-[var(--brand-primary)] focus:outline-none transition-colors"
-                      />
+                  <div className="space-y-2.5">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          {tr('Role Name')}
+                        </label>
+                        <input
+                          type="text"
+                          required
+                          value={draftRoleName}
+                          onChange={(e) => setDraftRoleName(e.target.value)}
+                          placeholder={tr('e.g. Regional Port Coordinator')}
+                          className="w-full h-9 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:border-[var(--brand-primary)] focus:outline-none transition-colors"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                          {tr('Operational Scope')}
+                        </label>
+                        <input
+                          type="text"
+                          value={draftRoleDesc}
+                          onChange={(e) => setDraftRoleDesc(e.target.value)}
+                          placeholder={tr('Describe corridor responsibilities...')}
+                          className="w-full h-9 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:border-[var(--brand-primary)] focus:outline-none transition-colors"
+                        />
+                      </div>
                     </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold text-slate-700 dark:text-slate-300 mb-1">
-                        {tr('Operational Scope')}
-                      </label>
-                      <input
-                        type="text"
-                        value={draftRoleDesc}
-                        onChange={(e) => setDraftRoleDesc(e.target.value)}
-                        placeholder={tr('Describe corridor responsibilities...')}
-                        className="w-full h-9 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-950 px-3 text-xs sm:text-sm text-slate-900 dark:text-slate-100 focus:border-[var(--brand-primary)] focus:outline-none transition-colors"
-                      />
-                    </div>
+                    {!creatingNewRole && assignedUsersCount > 0 && (
+                      <div className="flex items-center gap-2 rounded-lg border border-amber-200/80 dark:border-amber-800/60 bg-amber-50/70 dark:bg-amber-950/25 px-3 py-1.5 text-[11px] font-medium text-amber-800 dark:text-amber-200">
+                        <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+                        <span>
+                          {tr(
+                            'Saving changes updates access immediately for {0} assigned user(s).',
+                            assignedUsersCount
+                          )}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 ) : selectedRole ? (
                   <div className="rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900/75 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 shadow-2xs">
@@ -1980,9 +2152,11 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] font-semibold">
                         <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
                           <Lock className="h-3 w-3 text-slate-400" />
-                          <span>{tr('Locked System')}</span>
+                          <span>
+                            {isSelectedRoleSuperAdmin ? tr('Protected Core') : tr('Read-Only View')}
+                          </span>
                         </span>
-                        <span className="text-slate-300 dark:text-slate-700">•</span>
+                        <span className="text-slate-300 dark:text-slate-700">·</span>
                         <span className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-300">
                           <Users className="h-3 w-3 text-slate-400" />
                           <span dir="ltr" className="font-mono tabular-nums">
@@ -1999,7 +2173,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       <button
                         type="button"
                         onClick={() => startCloneRole(selectedRole)}
-                        className="h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/80 px-3 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/45 hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/15 transition-colors cursor-pointer shrink-0"
+                        className="h-8 inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-800/80 px-3 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/45 hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/15 transition-colors cursor-pointer shrink-0 whitespace-nowrap"
                       >
                         <Copy className="h-3.5 w-3.5" />
                         <span>{tr('Duplicate as custom role')}</span>
@@ -2008,55 +2182,54 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   </div>
                 ) : null}
 
-                {/* Coverage Progress + Bulk Actions + Search Filter */}
-                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-                  {/* Coverage Summary */}
-                  <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900/75 px-3 py-2 flex-1 min-w-0 shadow-2xs">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="font-medium text-slate-500 dark:text-slate-400">
-                        {tr('Permission Coverage')}
-                      </span>
-                      <span
-                        dir="ltr"
-                        className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100"
-                      >
-                        {matrixCoverage.grantedCount} / {totalMatrixPowers}
-                      </span>
-                      <span
-                        dir="ltr"
-                        className="font-mono text-[11px] font-bold tabular-nums text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]"
-                      >
-                        ({matrixCoverage.percent}%)
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-24 sm:w-32 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
-                      <div
-                        className="h-full rounded-full bg-[var(--brand-primary)] transition-all duration-300"
-                        style={{
-                          width: `${Math.max(
-                            matrixCoverage.percent,
-                            matrixCoverage.grantedCount > 0 ? 4 : 0
-                          )}%`,
-                        }}
-                      />
-                    </div>
-                    <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 ms-auto whitespace-nowrap">
-                      <span dir="ltr" className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
-                        {matrixCoverage.accessiblePages.length}/{RBAC_PAGES.length}
-                      </span>{' '}
-                      {tr('Modules')}
+                {/* Coverage Summary Row */}
+                <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900/75 px-3 py-2 shadow-2xs">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-medium text-slate-500 dark:text-slate-400">
+                      {tr('Permission Coverage')}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="font-mono font-bold tabular-nums text-slate-900 dark:text-slate-100"
+                    >
+                      {matrixCoverage.grantedCount} / {totalMatrixPowers}
+                    </span>
+                    <span
+                      dir="ltr"
+                      className="font-mono text-[11px] font-bold tabular-nums text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]"
+                    >
+                      ({matrixCoverage.percent}%)
                     </span>
                   </div>
+                  <div className="h-1.5 w-24 sm:w-36 rounded-full bg-slate-100 dark:bg-slate-800 overflow-hidden shrink-0">
+                    <div
+                      className="h-full rounded-full bg-[var(--brand-primary)] transition-all duration-300"
+                      style={{
+                        width: `${Math.max(
+                          matrixCoverage.percent,
+                          matrixCoverage.grantedCount > 0 ? 4 : 0
+                        )}%`,
+                      }}
+                    />
+                  </div>
+                  <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400 ms-auto whitespace-nowrap">
+                    <span dir="ltr" className="font-mono tabular-nums font-semibold text-slate-700 dark:text-slate-300">
+                      {matrixCoverage.accessiblePages.length}/{RBAC_PAGES.length}
+                    </span>{' '}
+                    {tr('Modules')}
+                  </span>
+                </div>
 
-                  {/* Quick Filter + Collapse + Bulk Controls */}
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0">
-                    <div className="relative flex-1 sm:flex-initial sm:w-52">
+                {/* Search + State Filter + Collapse + Quick Presets */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-1.5 flex-1 min-w-[220px]">
+                    <div className="relative flex-1 min-w-[180px] max-w-xs">
                       <Search className="pointer-events-none absolute start-2.5 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
                       <input
                         type="text"
                         value={matrixSearch}
                         onChange={(e) => setMatrixSearch(e.target.value)}
-                        placeholder={tr('Search module or sub-tab...')}
+                        placeholder={tr('Search module, tab, or button...')}
                         className="w-full h-8 rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 ps-8 pe-7 text-xs text-slate-800 dark:text-slate-200 placeholder:text-slate-400 focus:border-[var(--brand-primary)] focus:outline-none transition-colors"
                       />
                       {matrixSearch && (
@@ -2071,7 +2244,36 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                       )}
                     </div>
 
-                    {!matrixSearch.trim() && (
+                    {/* All / Granted / Locked Segmented Filter */}
+                    <div
+                      role="group"
+                      aria-label={tr('Filter by access state')}
+                      className="inline-flex h-8 items-center rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 shrink-0"
+                    >
+                      {(
+                        [
+                          { id: 'all', label: tr('All') },
+                          { id: 'granted', label: tr('Granted') },
+                          { id: 'locked', label: tr('Locked') },
+                        ] as const
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setMatrixStateFilter(opt.id)}
+                          aria-pressed={matrixStateFilter === opt.id}
+                          className={`h-7 rounded-md px-2 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                            matrixStateFilter === opt.id
+                              ? 'bg-[var(--brand-soft)] dark:bg-sky-500/15 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]'
+                              : 'text-slate-500 dark:text-slate-400 hover:text-slate-800 dark:hover:text-slate-200'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {!isFilteringMatrix && (
                       <button
                         type="button"
                         onClick={toggleAllMatrixModules}
@@ -2080,33 +2282,40 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         {areAllMatrixModulesCollapsed ? tr('Expand All') : tr('Collapse All')}
                       </button>
                     )}
-
-                    {isMatrixEditable && (
-                      <div className="inline-flex items-center rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5">
-                        <button
-                          type="button"
-                          onClick={() => setAllMatrixPermissions(true)}
-                          className="h-7 rounded-md px-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/15 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer"
-                        >
-                          {tr('Grant All')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={applyReadOnlyMatrix}
-                          className="h-7 rounded-md px-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/15 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer"
-                        >
-                          {tr('Read Only')}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAllMatrixPermissions(false)}
-                          className="h-7 rounded-md px-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer"
-                        >
-                          {tr('Clear All')}
-                        </button>
-                      </div>
-                    )}
                   </div>
+
+                  {isMatrixEditable && (
+                    <div className="inline-flex flex-wrap items-center rounded-lg border border-slate-200/90 dark:border-slate-700 bg-white dark:bg-slate-900 p-0.5 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => setAllMatrixPermissions(true)}
+                        className="h-7 rounded-md px-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/15 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {tr('Grant All')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={applyFieldOpsMatrix}
+                        className="h-7 rounded-md px-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/15 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {tr('Field Ops')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={applyReadOnlyMatrix}
+                        className="h-7 rounded-md px-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-[var(--brand-soft)] dark:hover:bg-sky-500/15 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {tr('Read Only')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAllMatrixPermissions(false)}
+                        className="h-7 rounded-md px-2 text-[11px] font-semibold text-slate-500 dark:text-slate-400 hover:bg-rose-50 dark:hover:bg-rose-950/35 hover:text-rose-600 dark:hover:text-rose-400 transition-colors cursor-pointer whitespace-nowrap"
+                      >
+                        {tr('Clear All')}
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -2116,14 +2325,17 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   <div className="flex-1 flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300/80 dark:border-slate-700/80 py-10 px-4 text-center">
                     <Search className="h-7 w-7 text-slate-300 dark:text-slate-600 mb-2" />
                     <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
-                      {tr('No modules match "{0}".', matrixSearch)}
+                      {tr('No permissions match the current search or filter.')}
                     </p>
                     <button
                       type="button"
-                      onClick={() => setMatrixSearch('')}
-                      className="mt-2.5 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/40 cursor-pointer"
+                      onClick={() => {
+                        setMatrixSearch('');
+                        setMatrixStateFilter('all');
+                      }}
+                      className="mt-2.5 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:border-[var(--brand-primary)]/40 cursor-pointer whitespace-nowrap"
                     >
-                      {tr('Clear search')}
+                      {tr('Reset Filters')}
                     </button>
                   </div>
                 ) : (
@@ -2134,7 +2346,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         <thead className="sticky top-0 z-10 bg-slate-50/95 dark:bg-slate-950/95 backdrop-blur-xs border-b border-slate-200/90 dark:border-slate-800/90 text-slate-600 dark:text-slate-300">
                           <tr>
                             <th className="px-4 py-3 text-start font-semibold whitespace-nowrap">
-                              {tr('Module / Sub-Tab')}
+                              {tr('Module / Sub-Tab & Controlled Actions')}
                             </th>
                             {RBAC_ACTIONS.map((a) => (
                               <th
@@ -2159,23 +2371,36 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                         </thead>
                         <tbody className="divide-y divide-slate-200/75 dark:divide-slate-800/75">
                           {filteredMatrixPages.map((page) => {
-                            const pageTotalPowers = page.tabs.length * RBAC_ACTIONS.length;
+                            const pageTotalPowers = page.tabs.reduce(
+                              (sum, t) =>
+                                sum +
+                                RBAC_ACTIONS.filter((action) => isActionApplicable(t, action)).length,
+                              0
+                            );
                             const pageGrantedPowers = page.tabs.reduce(
                               (sum, t) =>
                                 sum +
-                                RBAC_ACTIONS.filter((action) =>
-                                  Boolean(activeMatrix[page.id]?.[t.id]?.[action])
+                                RBAC_ACTIONS.filter(
+                                  (action) =>
+                                    isActionApplicable(t, action) &&
+                                    Boolean(activeMatrix[page.id]?.[t.id]?.[action])
                                 ).length,
                               0
                             );
-                            const pageAllChecked =
-                              pageTotalPowers > 0 && pageGrantedPowers === pageTotalPowers;
+                            const fullPageDef = RBAC_PAGES.find((p) => p.id === page.id) ?? page;
+                            const fullPageAllChecked = fullPageDef.tabs.every((t) =>
+                              RBAC_ACTIONS.every(
+                                (action) =>
+                                  !isActionApplicable(t, action) ||
+                                  Boolean(activeMatrix[page.id]?.[t.id]?.[action])
+                              )
+                            );
                             const isCollapsed =
-                              !matrixSearch.trim() && Boolean(collapsedMatrixModules[page.id]);
+                              !isFilteringMatrix && Boolean(collapsedMatrixModules[page.id]);
 
                             return (
                               <React.Fragment key={page.id}>
-                                <tr className="bg-slate-100/70 dark:bg-slate-900/75">
+                                <tr className="bg-slate-100/75 dark:bg-slate-900/80">
                                   <td colSpan={6} className="px-3.5 py-2">
                                     <div className="flex items-center justify-between gap-3">
                                       <button
@@ -2186,17 +2411,17 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                                             [page.id]: !prev[page.id],
                                           }))
                                         }
-                                        className="inline-flex items-center gap-2 text-start font-display text-xs font-bold text-slate-900 dark:text-slate-100 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer"
+                                        className="inline-flex items-center gap-2 text-start font-display text-xs font-bold text-slate-900 dark:text-slate-100 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer min-w-0"
                                       >
                                         <ChevronDown
-                                          className={`h-3.5 w-3.5 text-slate-400 transition-transform duration-200 ${
+                                          className={`h-3.5 w-3.5 text-slate-400 shrink-0 transition-transform duration-200 ${
                                             isCollapsed ? '-rotate-90 rtl:rotate-90' : ''
                                           }`}
                                         />
-                                        <span>{tVal(page.label)}</span>
+                                        <span className="truncate">{tVal(page.label)}</span>
                                         <span
                                           dir="ltr"
-                                          className={`font-mono text-[11px] font-semibold tabular-nums ${
+                                          className={`font-mono text-[11px] font-semibold tabular-nums shrink-0 ${
                                             pageGrantedPowers > 0
                                               ? 'text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]'
                                               : 'text-slate-400 dark:text-slate-500'
@@ -2204,15 +2429,18 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                                         >
                                           ({pageGrantedPowers}/{pageTotalPowers})
                                         </span>
+                                        <span className="hidden lg:inline text-[11px] font-normal text-slate-500 dark:text-slate-400 truncate">
+                                          — {page.description}
+                                        </span>
                                       </button>
 
                                       {isMatrixEditable && (
                                         <button
                                           type="button"
                                           onClick={() => toggleModulePermissions(page.id)}
-                                          className="text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:underline cursor-pointer shrink-0"
+                                          className="text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] hover:underline cursor-pointer shrink-0 whitespace-nowrap"
                                         >
-                                          {pageAllChecked ? tr('Clear Module') : tr('Grant Module')}
+                                          {fullPageAllChecked ? tr('Clear Module') : tr('Grant Module')}
                                         </button>
                                       )}
                                     </div>
@@ -2221,30 +2449,56 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
 
                                 {!isCollapsed &&
                                   page.tabs.map((tab) => {
-                                    const rowAllChecked = RBAC_ACTIONS.every((action) =>
-                                      Boolean(activeMatrix[page.id]?.[tab.id]?.[action])
+                                    const rowAllChecked = RBAC_ACTIONS.every(
+                                      (action) =>
+                                        !isActionApplicable(tab, action) ||
+                                        Boolean(activeMatrix[page.id]?.[tab.id]?.[action])
                                     );
                                     return (
                                       <tr
                                         key={`${page.id}-${tab.id}`}
                                         className="hover:bg-slate-50/90 dark:hover:bg-slate-900/45 transition-colors"
                                       >
-                                        <td className="px-4 py-2.5 ps-9 text-start font-medium text-slate-700 dark:text-slate-200">
-                                          <div className="flex items-center justify-between gap-2">
-                                            <span>{tVal(tab.label)}</span>
+                                        <td className="px-4 py-2.5 ps-9 text-start">
+                                          <div className="flex items-start justify-between gap-3">
+                                            <div className="min-w-0">
+                                              <p className="font-medium text-slate-800 dark:text-slate-200">
+                                                {tVal(tab.label)}
+                                              </p>
+                                              <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                                                {tab.controls}
+                                              </p>
+                                            </div>
                                             {isMatrixEditable && (
                                               <button
                                                 type="button"
                                                 onClick={() => toggleTabRowPermissions(page.id, tab.id)}
                                                 title={tr('Toggle all {0}', tVal(tab.label))}
-                                                className="text-[10px] font-semibold text-slate-400 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer"
+                                                className="text-[10px] font-semibold text-slate-400 hover:text-[var(--brand-primary)] dark:hover:text-[var(--brand-dark-accent)] transition-colors cursor-pointer whitespace-nowrap shrink-0 mt-0.5"
                                               >
-                                                {rowAllChecked ? tr('Clear All') : tr('Grant All')}
+                                                {rowAllChecked ? tr('Clear Row') : tr('Grant Row')}
                                               </button>
                                             )}
                                           </div>
                                         </td>
                                         {RBAC_ACTIONS.map((action) => {
+                                          const applicable = isActionApplicable(tab, action);
+                                          if (!applicable) {
+                                            return (
+                                              <td
+                                                key={action}
+                                                className="px-2.5 py-2 text-center"
+                                                title={tr('Not applicable for this tab')}
+                                              >
+                                                <span
+                                                  aria-label={tr('Not applicable')}
+                                                  className="mx-auto inline-flex h-6 w-6 items-center justify-center text-slate-300 dark:text-slate-700 font-mono text-xs select-none"
+                                                >
+                                                  —
+                                                </span>
+                                              </td>
+                                            );
+                                          }
                                           const checked = Boolean(activeMatrix[page.id]?.[tab.id]?.[action]);
                                           return (
                                             <td key={action} className="px-2.5 py-2 text-center">
@@ -2255,7 +2509,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                                                 disabled={!isMatrixEditable}
                                                 onClick={() => toggleMatrixCell(page.id, tab.id, action)}
                                                 aria-label={`${tVal(page.label)} · ${tVal(tab.label)} · ${tVal(action)}`}
-                                                className={`mx-auto h-6 w-6 rounded-lg border inline-flex items-center justify-center transition-all ${
+                                                className={`mx-auto h-6 w-6 rounded-lg border inline-flex items-center justify-center transition-colors ${
                                                   checked
                                                     ? 'bg-[var(--brand-primary)] border-[var(--brand-primary)] text-white shadow-2xs'
                                                     : isMatrixEditable
@@ -2285,19 +2539,32 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                     {/* Mobile Responsive Matrix Cards (< md) */}
                     <div className="md:hidden flex-1 min-h-0 overflow-y-auto space-y-2.5 pe-0.5">
                       {filteredMatrixPages.map((page) => {
-                        const pageTotalPowers = page.tabs.length * RBAC_ACTIONS.length;
+                        const pageTotalPowers = page.tabs.reduce(
+                          (sum, t) =>
+                            sum +
+                            RBAC_ACTIONS.filter((action) => isActionApplicable(t, action)).length,
+                          0
+                        );
                         const pageGrantedPowers = page.tabs.reduce(
                           (sum, t) =>
                             sum +
-                            RBAC_ACTIONS.filter((action) =>
-                              Boolean(activeMatrix[page.id]?.[t.id]?.[action])
+                            RBAC_ACTIONS.filter(
+                              (action) =>
+                                isActionApplicable(t, action) &&
+                                Boolean(activeMatrix[page.id]?.[t.id]?.[action])
                             ).length,
                           0
                         );
-                        const pageAllChecked =
-                          pageTotalPowers > 0 && pageGrantedPowers === pageTotalPowers;
+                        const fullPageDef = RBAC_PAGES.find((p) => p.id === page.id) ?? page;
+                        const fullPageAllChecked = fullPageDef.tabs.every((t) =>
+                          RBAC_ACTIONS.every(
+                            (action) =>
+                              !isActionApplicable(t, action) ||
+                              Boolean(activeMatrix[page.id]?.[t.id]?.[action])
+                          )
+                        );
                         const isCollapsed =
-                          !matrixSearch.trim() && Boolean(collapsedMatrixModules[page.id]);
+                          !isFilteringMatrix && Boolean(collapsedMatrixModules[page.id]);
 
                         return (
                           <div
@@ -2336,49 +2603,74 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                                 <button
                                   type="button"
                                   onClick={() => toggleModulePermissions(page.id)}
-                                  className="text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] cursor-pointer shrink-0"
+                                  className="text-[11px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] cursor-pointer shrink-0 whitespace-nowrap"
                                 >
-                                  {pageAllChecked ? tr('Clear Module') : tr('Grant Module')}
+                                  {fullPageAllChecked ? tr('Clear Module') : tr('Grant Module')}
                                 </button>
                               )}
                             </div>
 
                             {!isCollapsed && (
                               <div className="divide-y divide-slate-200/70 dark:divide-slate-800/70">
-                                {page.tabs.map((tab) => (
-                                  <div key={`${page.id}-${tab.id}`} className="p-3 space-y-2">
-                                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                                      {tVal(tab.label)}
-                                    </p>
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                                      {RBAC_ACTIONS.map((action) => {
-                                        const checked = Boolean(activeMatrix[page.id]?.[tab.id]?.[action]);
-                                        return (
+                                {page.tabs.map((tab) => {
+                                  const rowAllChecked = RBAC_ACTIONS.every(
+                                    (action) =>
+                                      !isActionApplicable(tab, action) ||
+                                      Boolean(activeMatrix[page.id]?.[tab.id]?.[action])
+                                  );
+                                  return (
+                                    <div key={`${page.id}-${tab.id}`} className="p-3 space-y-2">
+                                      <div className="flex items-start justify-between gap-2">
+                                        <div className="min-w-0">
+                                          <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                                            {tVal(tab.label)}
+                                          </p>
+                                          <p className="mt-0.5 text-[11px] leading-snug text-slate-500 dark:text-slate-400">
+                                            {tab.controls}
+                                          </p>
+                                        </div>
+                                        {isMatrixEditable && (
                                           <button
-                                            key={action}
                                             type="button"
-                                            role="switch"
-                                            aria-checked={checked}
-                                            disabled={!isMatrixEditable}
-                                            onClick={() => toggleMatrixCell(page.id, tab.id, action)}
-                                            className={`h-9 rounded-lg border px-2.5 flex items-center justify-between gap-1.5 text-[11px] font-semibold transition-all ${
-                                              checked
-                                                ? 'bg-[var(--brand-soft)] dark:bg-sky-500/15 border-[var(--brand-primary)]/40 dark:border-[var(--brand-dark-accent)]/40 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]'
-                                                : 'bg-slate-50/70 dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-500 dark:text-slate-400'
-                                            } ${isMatrixEditable ? 'cursor-pointer' : 'cursor-default'}`}
+                                            onClick={() => toggleTabRowPermissions(page.id, tab.id)}
+                                            className="text-[10px] font-semibold text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)] cursor-pointer whitespace-nowrap shrink-0"
                                           >
-                                            <span className="capitalize truncate">{tVal(action)}</span>
-                                            {checked ? (
-                                              <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
-                                            ) : (
-                                              <Minus className="h-3 w-3 shrink-0 opacity-40" />
-                                            )}
+                                            {rowAllChecked ? tr('Clear Row') : tr('Grant Row')}
                                           </button>
-                                        );
-                                      })}
+                                        )}
+                                      </div>
+                                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                                        {RBAC_ACTIONS.filter((action) =>
+                                          isActionApplicable(tab, action)
+                                        ).map((action) => {
+                                          const checked = Boolean(activeMatrix[page.id]?.[tab.id]?.[action]);
+                                          return (
+                                            <button
+                                              key={action}
+                                              type="button"
+                                              role="switch"
+                                              aria-checked={checked}
+                                              disabled={!isMatrixEditable}
+                                              onClick={() => toggleMatrixCell(page.id, tab.id, action)}
+                                              className={`h-9 rounded-lg border px-2.5 flex items-center justify-between gap-1.5 text-[11px] font-semibold transition-colors ${
+                                                checked
+                                                  ? 'bg-[var(--brand-soft)] dark:bg-sky-500/15 border-[var(--brand-primary)]/40 dark:border-[var(--brand-dark-accent)]/40 text-[var(--brand-primary)] dark:text-[var(--brand-dark-accent)]'
+                                                  : 'bg-slate-50/70 dark:bg-slate-900 border-slate-200/90 dark:border-slate-700/80 text-slate-500 dark:text-slate-400'
+                                              } ${isMatrixEditable ? 'cursor-pointer' : 'cursor-default'}`}
+                                            >
+                                              <span className="capitalize truncate">{tVal(action)}</span>
+                                              {checked ? (
+                                                <Check className="h-3.5 w-3.5 shrink-0 stroke-[2.5]" />
+                                              ) : (
+                                                <Minus className="h-3 w-3 shrink-0 opacity-40" />
+                                              )}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
                                     </div>
-                                  </div>
-                                ))}
+                                  );
+                                })}
                               </div>
                             )}
                           </div>
@@ -2392,12 +2684,17 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
               {/* Pinned Footer Actions */}
               <div className="px-4 sm:px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-slate-950/40 flex flex-wrap items-center justify-between gap-2 shrink-0">
                 <div>
-                  {!creatingNewRole && selectedRole && !selectedRole.locked && canRolesUpdate && (
+                  {!creatingNewRole && selectedRole && !isSelectedRoleSuperAdmin && canRolesUpdate && (
                     <button
                       type="button"
-                      disabled={busy}
+                      disabled={busy || assignedUsersCount > 0}
+                      title={
+                        assignedUsersCount > 0
+                          ? tr('Reassign {0} user(s) before deleting this role', assignedUsersCount)
+                          : tr('Delete role preset')
+                      }
                       onClick={() => void handleDeleteRole(selectedRole)}
-                      className="h-9 rounded-xl border border-rose-300 dark:border-rose-800/80 px-3.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer disabled:opacity-50"
+                      className="h-9 rounded-xl border border-rose-300 dark:border-rose-800/80 px-3.5 text-xs font-semibold text-rose-700 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
                     >
                       {tr('Delete Role')}
                     </button>
@@ -2407,7 +2704,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                   <button
                     type="button"
                     onClick={() => setShowRoleModal(false)}
-                    className="h-9 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                    className="h-9 rounded-xl border border-slate-300/90 dark:border-slate-700 bg-white dark:bg-slate-900 px-4 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800 transition-colors cursor-pointer whitespace-nowrap"
                   >
                     {tr('Close')}
                   </button>
@@ -2415,7 +2712,7 @@ export const SystemManagementConsole: React.FC<SystemManagementConsoleProps> = (
                     <button
                       type="submit"
                       disabled={busy}
-                      className="h-9 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] px-5 text-xs font-semibold text-white shadow-2xs disabled:opacity-50 cursor-pointer transition-colors"
+                      className="h-9 rounded-xl bg-[var(--brand-primary)] hover:bg-[var(--brand-hover)] px-5 text-xs font-semibold text-white shadow-2xs disabled:opacity-50 cursor-pointer transition-colors whitespace-nowrap"
                     >
                       {busy ? tr('Saving...') : tr('Save Permission Matrix')}
                     </button>

@@ -106,10 +106,22 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
   const [pingSpeed, setPingSpeed] = useState('64');
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const canReadTracking = hasPermission(permissions, 'map', 'live_tracking', 'read');
+  const canExportTracking = hasPermission(permissions, 'map', 'live_tracking', 'export');
+  const canExportDrivers = hasPermission(permissions, 'map', 'active_drivers', 'export');
+  const canImportTracking = hasPermission(permissions, 'map', 'live_tracking', 'import');
   const canCreate = hasPermission(permissions, 'map', 'live_tracking', 'write');
   const canUpdateStatus = hasPermission(permissions, 'map', 'live_tracking', 'update');
   const canSimulate = hasPermission(permissions, 'map', 'telemetry_sim', 'update');
   const canIngestGps = hasPermission(permissions, 'map', 'telemetry_sim', 'write');
+
+  React.useEffect(() => {
+    if (statusFilter === 'ACTIVE_DRIVERS' && !showExactDriverLocation && canReadTracking) {
+      setStatusFilter('All');
+    } else if (statusFilter !== 'ACTIVE_DRIVERS' && !canReadTracking && showExactDriverLocation) {
+      setStatusFilter('ACTIVE_DRIVERS');
+    }
+  }, [statusFilter, showExactDriverLocation, canReadTracking]);
 
   const onlineDrivers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -231,18 +243,20 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
         title={tr(locale, 'Corridor Operations & Live Fleet Map')}
         subtitle={tr(locale, 'Real-time GPS telemetry, milestone tracking, and dispatch control across Somali freight corridors.')}
         tabs={[
-          ...STATUS_OPTIONS.map((st) => ({
-            id: st as 'All' | ShipmentStatus | 'ACTIVE_DRIVERS',
-            label: st === 'All' ? tr(locale, 'All Shipments') : translateStatus(locale, st),
-            count:
-              st === 'All'
-                ? shipments.length
-                : shipments.filter((s) => s.status === st).length,
-            highlight:
-              st === 'Delayed' && shipments.some((s) => s.status === 'Delayed')
-                ? ('alert' as const)
-                : undefined,
-          })),
+          ...(canReadTracking
+            ? STATUS_OPTIONS.map((st) => ({
+                id: st as 'All' | ShipmentStatus | 'ACTIVE_DRIVERS',
+                label: st === 'All' ? tr(locale, 'All Shipments') : translateStatus(locale, st),
+                count:
+                  st === 'All'
+                    ? shipments.length
+                    : shipments.filter((s) => s.status === st).length,
+                highlight:
+                  st === 'Delayed' && shipments.some((s) => s.status === 'Delayed')
+                    ? ('alert' as const)
+                    : undefined,
+              }))
+            : []),
           ...(showExactDriverLocation
             ? [
                 {
@@ -282,37 +296,60 @@ export const LiveMapWorkspace: React.FC<LiveMapWorkspaceProps> = ({
         }
         toolbarActions={
           <ToolbarDataMenu
-            exportConfig={{
-              fileNameBase: 'sahan-xamuul-shipments',
-              pdfTitle: 'Corridor Shipments Ledger',
-              pdfSubtitle: 'Live Fleet Telemetry & Dispatch Status',
-              headers: [
-                'Tracking Code',
-                'Origin',
-                'Destination',
-                'Customer',
-                'Cargo',
-                'Weight (kg)',
-                'Vehicle Plate',
-                'Driver',
-                'Status',
-                'Rate (USD)',
-              ],
-              rows: filtered.map((s) => [
-                s.trackingCode,
-                s.originCity,
-                s.destinationCity,
-                s.customerName,
-                s.cargoTitle,
-                s.cargoWeightKg,
-                s.vehiclePlate,
-                s.driverName,
-                s.status,
-                s.rateUsd,
-              ]),
-            }}
+            exportConfig={
+              statusFilter === 'ACTIVE_DRIVERS'
+                ? canExportDrivers
+                  ? {
+                      fileNameBase: 'sahan-xamuul-active-drivers',
+                      pdfTitle: 'Active Drivers Live Telemetry',
+                      pdfSubtitle: 'Exact GPS Coordinates Snapshot',
+                      headers: ['Driver Name', 'Vehicle Plate', 'Phone', 'Latitude', 'Longitude', 'Speed (km/h)', 'Heading', 'Updated At'],
+                      rows: onlineDrivers.map((d) => [
+                        d.displayName,
+                        d.vehiclePlate || '-',
+                        d.phone || '-',
+                        d.lat,
+                        d.lng,
+                        d.speedKmh,
+                        d.heading,
+                        d.updatedAt,
+                      ]),
+                    }
+                  : undefined
+                : canExportTracking
+                ? {
+                    fileNameBase: 'sahan-xamuul-shipments',
+                    pdfTitle: 'Corridor Shipments Ledger',
+                    pdfSubtitle: 'Live Fleet Telemetry & Dispatch Status',
+                    headers: [
+                      'Tracking Code',
+                      'Origin',
+                      'Destination',
+                      'Customer',
+                      'Cargo',
+                      'Weight (kg)',
+                      'Vehicle Plate',
+                      'Driver',
+                      'Status',
+                      'Rate (USD)',
+                    ],
+                    rows: filtered.map((s) => [
+                      s.trackingCode,
+                      s.originCity,
+                      s.destinationCity,
+                      s.customerName,
+                      s.cargoTitle,
+                      s.cargoWeightKg,
+                      s.vehiclePlate,
+                      s.driverName,
+                      s.status,
+                      s.rateUsd,
+                    ]),
+                  }
+                : undefined
+            }
             importConfig={
-              canCreate || hasPermission(permissions, 'map', 'live_tracking', 'import')
+              canImportTracking || canCreate
                 ? {
                     entityLabel: tr(locale, 'Corridor Shipments'),
                     templateFileName: 'sahan-shipments-template.csv',

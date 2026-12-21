@@ -81,20 +81,38 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
   onJumpToShipment,
 }) => {
   const { locale, tr, tVal } = useTranslation();
+  const canReadSubmissions = hasPermission(permissions, 'customers', 'submissions', 'read');
+  const canReadCustomerView = hasPermission(permissions, 'customers', 'customer_view', 'read');
+  const canReadDirectory = hasPermission(permissions, 'customers', 'directory', 'read');
   const canReview = hasPermission(permissions, 'customers', 'submissions', 'update');
   const canSubmit =
     hasPermission(permissions, 'customers', 'customer_view', 'write') ||
     hasPermission(permissions, 'customers', 'submissions', 'write');
   const canDirectoryWrite = hasPermission(permissions, 'customers', 'directory', 'write');
   const canDirectoryVerify = hasPermission(permissions, 'customers', 'directory', 'update');
+  const canExportSubmissions = hasPermission(permissions, 'customers', 'submissions', 'export');
+  const canExportCustomerView = hasPermission(permissions, 'customers', 'customer_view', 'export');
+  const canExportDirectory = hasPermission(permissions, 'customers', 'directory', 'export');
+  const canImportDirectory = hasPermission(permissions, 'customers', 'directory', 'import');
+  const canImportSubmissions = hasPermission(permissions, 'customers', 'submissions', 'import');
   const operatingHubs = useMemo(
     () => resolveOperatingHubs(settings.operatingHubs, true),
     [settings.operatingHubs]
   );
 
   const [activeTab, setActiveTab] = useState<'submissions' | 'customer_view' | 'directory'>(
-    hasPermission(permissions, 'customers', 'submissions', 'read') ? 'submissions' : 'customer_view'
+    canReadSubmissions ? 'submissions' : canReadCustomerView ? 'customer_view' : 'directory'
   );
+
+  useEffect(() => {
+    const allowed: Array<'submissions' | 'customer_view' | 'directory'> = [];
+    if (canReadSubmissions) allowed.push('submissions');
+    if (canReadCustomerView) allowed.push('customer_view');
+    if (canReadDirectory) allowed.push('directory');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadSubmissions, canReadCustomerView, canReadDirectory, activeTab]);
   const [statusFilter, setStatusFilter] = useState<'All' | LoadRequestStatus>('All');
   const [localSearch, setLocalSearch] = useState('');
   const activeQuery = controlledSearch !== undefined ? controlledSearch : localSearch;
@@ -470,25 +488,37 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
         title={tr('Customers & Load Requests')}
         subtitle={tr('Manage shipper load submissions, dispatcher approvals, and verified commercial accounts.')}
         tabs={[
-          {
-            id: 'submissions',
-            label: tr('Load Requests & Review'),
-            icon: ClipboardCheck,
-            count: loadRequests.length,
-            highlight: pendingReviewCount > 0 ? 'warning' : undefined,
-          },
-          {
-            id: 'customer_view',
-            label: tr('Customer Portal View'),
-            icon: FilePlus2,
-            count: filteredCustomerView.length,
-          },
-          {
-            id: 'directory',
-            label: tr('Shipper Directory'),
-            icon: Users,
-            count: customers.length,
-          },
+          ...(canReadSubmissions
+            ? [
+                {
+                  id: 'submissions' as const,
+                  label: tr('Load Requests & Review'),
+                  icon: ClipboardCheck,
+                  count: loadRequests.length,
+                  highlight: pendingReviewCount > 0 ? ('warning' as const) : undefined,
+                },
+              ]
+            : []),
+          ...(canReadCustomerView
+            ? [
+                {
+                  id: 'customer_view' as const,
+                  label: tr('Customer Portal View'),
+                  icon: FilePlus2,
+                  count: filteredCustomerView.length,
+                },
+              ]
+            : []),
+          ...(canReadDirectory
+            ? [
+                {
+                  id: 'directory' as const,
+                  label: tr('Shipper Directory'),
+                  icon: Users,
+                  count: customers.length,
+                },
+              ]
+            : []),
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -520,34 +550,37 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
           <ToolbarDataMenu
             exportConfig={
               activeTab === 'directory'
+                ? canExportDirectory
+                  ? {
+                      fileNameBase: 'sahan-xamuul-shippers',
+                      pdfTitle: 'Verified Shippers & Customers Directory',
+                      companyName: settings.companyName,
+                      headers: [
+                        'Reg Code',
+                        'Company Name',
+                        'Industry',
+                        'Contact Person',
+                        'Email',
+                        'Phone',
+                        'City',
+                        'Verified',
+                        'Total Loads',
+                      ],
+                      rows: filteredCustomers.map((c) => [
+                        c.registrationCode,
+                        c.companyName,
+                        c.industry,
+                        c.contactName,
+                        c.email || '-',
+                        c.phone || '-',
+                        c.city,
+                        c.verified ? 'Yes' : 'Pending',
+                        c.totalLoads,
+                      ]),
+                    }
+                  : undefined
+                : (activeTab === 'customer_view' ? canExportCustomerView : canExportSubmissions)
                 ? {
-                    fileNameBase: 'sahan-xamuul-shippers',
-                    pdfTitle: 'Verified Shippers & Customers Directory',
-                    companyName: settings.companyName,
-                    headers: [
-                      'Reg Code',
-                      'Company Name',
-                      'Industry',
-                      'Contact Person',
-                      'Email',
-                      'Phone',
-                      'City',
-                      'Verified',
-                      'Total Loads',
-                    ],
-                    rows: filteredCustomers.map((c) => [
-                      c.registrationCode,
-                      c.companyName,
-                      c.industry,
-                      c.contactName,
-                      c.email || '-',
-                      c.phone || '-',
-                      c.city,
-                      c.verified ? 'Yes' : 'Pending',
-                      c.totalLoads,
-                    ]),
-                  }
-                : {
                     fileNameBase: 'sahan-xamuul-load-requests',
                     pdfTitle: 'Customer Cargo Load Requests',
                     companyName: settings.companyName,
@@ -576,10 +609,11 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                       r.status,
                     ]),
                   }
+                : undefined
             }
             importConfig={
               activeTab === 'directory'
-                ? canDirectoryWrite || hasPermission(permissions, 'customers', 'directory', 'import')
+                ? canDirectoryWrite || canImportDirectory
                   ? {
                       entityLabel: tr('Shipper Directory'),
                       templateFileName: 'sahan-shippers-template.csv',
@@ -615,7 +649,7 @@ export const CustomersPortal: React.FC<CustomersPortalProps> = ({
                       },
                     }
                   : undefined
-                : canSubmit || hasPermission(permissions, 'customers', 'submissions', 'import')
+                : canSubmit || canImportSubmissions
                 ? {
                     entityLabel: tr('Load Requests'),
                     templateFileName: 'sahan-load-requests-template.csv',

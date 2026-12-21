@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -178,8 +178,22 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackState>(null);
 
+  const canReadInbox = hasPermission(permissions, 'notifications', 'inbox', 'read');
+  const canReadRules = hasPermission(permissions, 'notifications', 'rules', 'read');
   const canManageRules = hasPermission(permissions, 'notifications', 'rules', 'write');
   const canUpdateInbox = hasPermission(permissions, 'notifications', 'inbox', 'update');
+  const canExportInbox = hasPermission(permissions, 'notifications', 'inbox', 'export');
+  const canExportRules = hasPermission(permissions, 'notifications', 'rules', 'export');
+  const canImportRules = hasPermission(permissions, 'notifications', 'rules', 'import');
+
+  useEffect(() => {
+    const allowed: Array<'inbox' | 'rules'> = [];
+    if (canReadInbox) allowed.push('inbox');
+    if (canReadRules) allowed.push('rules');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadInbox, canReadRules, activeTab]);
 
   const unreadCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -405,19 +419,27 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
         title={tr('Operations Alerts & Automation Rules')}
         subtitle={tr('Monitor real-time corridor escalations and configure Email, SMS, and ERP webhook triggers.')}
         tabs={[
-          {
-            id: 'inbox',
-            label: tr('Alerts Inbox'),
-            icon: Bell,
-            count: unreadCount,
-            highlight: unreadCount > 0 ? 'alert' : undefined,
-          },
-          {
-            id: 'rules',
-            label: tr('Automated Alert Rules'),
-            icon: SlidersHorizontal,
-            count: alertRules.length,
-          },
+          ...(canReadInbox
+            ? [
+                {
+                  id: 'inbox' as const,
+                  label: tr('Alerts Inbox'),
+                  icon: Bell,
+                  count: unreadCount,
+                  highlight: unreadCount > 0 ? ('alert' as const) : undefined,
+                },
+              ]
+            : []),
+          ...(canReadRules
+            ? [
+                {
+                  id: 'rules' as const,
+                  label: tr('Automated Alert Rules'),
+                  icon: SlidersHorizontal,
+                  count: alertRules.length,
+                },
+              ]
+            : []),
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -450,21 +472,24 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
           <ToolbarDataMenu
             exportConfig={
               activeTab === 'inbox'
+                ? canExportInbox
+                  ? {
+                      fileNameBase: 'sahan-xamuul-alerts-inbox',
+                      pdfTitle: 'Operations Alerts Inbox',
+                      headers: ['Title', 'Category', 'Channel', 'Trigger', 'Tracking Code', 'Status', 'Created At'],
+                      rows: filteredInbox.map((n) => [
+                        n.title,
+                        n.category,
+                        n.channel,
+                        n.triggerEvent,
+                        n.trackingCode || '-',
+                        n.read ? 'Read' : 'Unread',
+                        new Date(n.createdAt).toLocaleString(locale),
+                      ]),
+                    }
+                  : undefined
+                : canExportRules
                 ? {
-                    fileNameBase: 'sahan-xamuul-alerts-inbox',
-                    pdfTitle: 'Operations Alerts Inbox',
-                    headers: ['Title', 'Category', 'Channel', 'Trigger', 'Tracking Code', 'Status', 'Created At'],
-                    rows: filteredInbox.map((n) => [
-                      n.title,
-                      n.category,
-                      n.channel,
-                      n.triggerEvent,
-                      n.trackingCode || '-',
-                      n.read ? 'Read' : 'Unread',
-                      new Date(n.createdAt).toLocaleString(locale),
-                    ]),
-                  }
-                : {
                     fileNameBase: 'sahan-xamuul-alert-rules',
                     pdfTitle: 'Automated Alert Rules',
                     headers: ['Rule Name', 'Trigger Event', 'Channels', 'Recipient Target', 'Webhook URL', 'Enabled'],
@@ -477,10 +502,10 @@ export const NotificationsPage: React.FC<NotificationsPageProps> = ({
                       r.enabled ? 'Enabled' : 'Paused',
                     ]),
                   }
+                : undefined
             }
             importConfig={
-              activeTab === 'rules' &&
-              (canManageRules || hasPermission(permissions, 'notifications', 'rules', 'import'))
+              activeTab === 'rules' && (canManageRules || canImportRules)
                 ? {
                     entityLabel: tr('Automated Alert Rules'),
                     templateFileName: 'sahan-alert-rules-template.csv',

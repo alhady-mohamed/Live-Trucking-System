@@ -68,10 +68,22 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
 }) => {
   const { locale, tr, tStatus, tVal } = useTranslation();
   const isOnline = useOnlineStatus();
+  const canReadCapture = hasPermission(permissions, 'epod', 'capture', 'read');
   const canCapture = hasPermission(permissions, 'epod', 'capture', 'write');
+  const canSyncOffline = hasPermission(permissions, 'epod', 'capture', 'update');
+  const canReadReceipts = hasPermission(permissions, 'epod', 'receipts', 'read');
   const [activeTab, setActiveTab] = useState<'capture' | 'receipts'>(
-    canCapture ? 'capture' : 'receipts'
+    canReadCapture || canCapture ? 'capture' : 'receipts'
   );
+
+  useEffect(() => {
+    const allowed: Array<'capture' | 'receipts'> = [];
+    if (canReadCapture || canCapture) allowed.push('capture');
+    if (canReadReceipts) allowed.push('receipts');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadCapture, canCapture, canReadReceipts, activeTab]);
   const [localSearch, setLocalSearch] = useState('');
   const epodQuery = controlledSearch !== undefined ? controlledSearch : localSearch;
   const setEpodQuery = onSearchChange ?? setLocalSearch;
@@ -306,7 +318,7 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
   };
 
   const epodTabs: PageTabItem<'capture' | 'receipts'>[] = [
-    ...(canCapture
+    ...(canReadCapture || canCapture
       ? [
           {
             id: 'capture' as const,
@@ -316,12 +328,16 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
           },
         ]
       : []),
-    {
-      id: 'receipts',
-      label: tr('Verified ePOD Receipts'),
-      icon: CheckCircle2,
-      count: epods.length,
-    },
+    ...(canReadReceipts
+      ? [
+          {
+            id: 'receipts' as const,
+            label: tr('Verified ePOD Receipts'),
+            icon: CheckCircle2,
+            count: epods.length,
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -343,7 +359,7 @@ export const DriverEpodPortal: React.FC<DriverEpodPortalProps> = ({
         }
         actions={
           <>
-            {pendingQueue.length > 0 && (
+            {pendingQueue.length > 0 && (canSyncOffline || canCapture) && (
               <button
                 type="button"
                 onClick={onSyncQueue}

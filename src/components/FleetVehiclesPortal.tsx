@@ -130,10 +130,23 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
   const [editGpsDeviceId, setEditGpsDeviceId] = useState('');
   const [editLastServiceDate, setEditLastServiceDate] = useState('');
 
+  const canReadLoadBoard = hasPermission(permissions, 'fleet', 'load_board', 'read');
+  const canReadRegistry = hasPermission(permissions, 'fleet', 'registry', 'read');
+  const canExportLoadBoard = hasPermission(permissions, 'fleet', 'load_board', 'export');
+  const canExportRegistry = hasPermission(permissions, 'fleet', 'registry', 'export');
   const canApply = hasPermission(permissions, 'fleet', 'load_board', 'write');
   const canAcceptBid = hasPermission(permissions, 'fleet', 'load_board', 'update');
   const canAddVehicle = hasPermission(permissions, 'fleet', 'registry', 'write');
   const canUpdateVehicle = hasPermission(permissions, 'fleet', 'registry', 'update');
+
+  React.useEffect(() => {
+    const allowed: Array<'load_board' | 'registry'> = [];
+    if (canReadLoadBoard) allowed.push('load_board');
+    if (canReadRegistry) allowed.push('registry');
+    if (allowed.length > 0 && !allowed.includes(activeTab)) {
+      setActiveTab(allowed[0]);
+    }
+  }, [canReadLoadBoard, canReadRegistry, activeTab]);
   const operatingHubs = useMemo(
     () => resolveOperatingHubs(settings.operatingHubs, true),
     [settings.operatingHubs]
@@ -450,18 +463,26 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
         title={tr('Fleet & Carrier Load Board')}
         subtitle={tr('Assign idle trucks and trailers to published corridor loads and monitor fleet availability.')}
         tabs={[
-          {
-            id: 'load_board',
-            label: tr('Published Load Board'),
-            icon: PackageCheck,
-            count: publishedLoads.filter((l) => l.status === 'Published').length,
-          },
-          {
-            id: 'registry',
-            label: tr('Trucks & Trailers Registry'),
-            icon: Truck,
-            count: vehicles.length,
-          },
+          ...(canReadLoadBoard
+            ? [
+                {
+                  id: 'load_board' as const,
+                  label: tr('Published Load Board'),
+                  icon: PackageCheck,
+                  count: publishedLoads.filter((l) => l.status === 'Published').length,
+                },
+              ]
+            : []),
+          ...(canReadRegistry
+            ? [
+                {
+                  id: 'registry' as const,
+                  label: tr('Trucks & Trailers Registry'),
+                  icon: Truck,
+                  count: vehicles.length,
+                },
+              ]
+            : []),
         ]}
         activeTab={activeTab}
         onChange={setActiveTab}
@@ -488,36 +509,39 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
           <ToolbarDataMenu
             exportConfig={
               activeTab === 'registry'
+                ? canExportRegistry
+                  ? {
+                      fileNameBase: 'sahan-xamuul-fleet-vehicles',
+                      pdfTitle: 'Trucks & Trailers Fleet Registry',
+                      companyName: settings.companyName,
+                      headers: [
+                        'Plate Number',
+                        'Trailer ID',
+                        'Vehicle Class',
+                        'Capacity (kg)',
+                        'Driver Name',
+                        'Driver Phone',
+                        'Carrier',
+                        'Home Hub',
+                        'Current Hub',
+                        'Availability',
+                      ],
+                      rows: filteredVehicles.map((v) => [
+                        v.plateNumber,
+                        v.trailerNumber || '-',
+                        v.vehicleType,
+                        v.capacityKg,
+                        v.driverName,
+                        v.driverPhone,
+                        v.carrierName,
+                        v.homeHub,
+                        v.currentHub,
+                        v.availability,
+                      ]),
+                    }
+                  : undefined
+                : canExportLoadBoard
                 ? {
-                    fileNameBase: 'sahan-xamuul-fleet-vehicles',
-                    pdfTitle: 'Trucks & Trailers Fleet Registry',
-                    companyName: settings.companyName,
-                    headers: [
-                      'Plate Number',
-                      'Trailer ID',
-                      'Vehicle Class',
-                      'Capacity (kg)',
-                      'Driver Name',
-                      'Driver Phone',
-                      'Carrier',
-                      'Home Hub',
-                      'Current Hub',
-                      'Availability',
-                    ],
-                    rows: filteredVehicles.map((v) => [
-                      v.plateNumber,
-                      v.trailerNumber || '-',
-                      v.vehicleType,
-                      v.capacityKg,
-                      v.driverName,
-                      v.driverPhone,
-                      v.carrierName,
-                      v.homeHub,
-                      v.currentHub,
-                      v.availability,
-                    ]),
-                  }
-                : {
                     fileNameBase: 'sahan-xamuul-load-board',
                     pdfTitle: 'Published Carrier Load Board',
                     companyName: settings.companyName,
@@ -548,6 +572,7 @@ export const FleetVehiclesPortal: React.FC<FleetVehiclesPortalProps> = ({
                       lr.applications.length,
                     ]),
                   }
+                : undefined
             }
             importConfig={
               activeTab === 'registry'
